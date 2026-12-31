@@ -14,6 +14,8 @@ export type CountdownPhase =
   | "midnight_reached";
 
 export const NEW_YEAR_2027_UTC_MS = Date.UTC(2026, 11, 31, 17, 0, 0); // 2027-01-01 00:00:00 GMT+7 (Asia/Ho_Chi_Minh)
+export const PLAZA_AUTO_UNLOCK_MS = 30_000;
+export const MIDNIGHT_CELEBRATION_DURATION_MS = 10 * 60_000; // 10 minutes of fireworks & sky-flying wishes
 
 export function getCountdownParts(nowMs: number, targetMs = NEW_YEAR_2027_UTC_MS): CountdownParts {
   const diff = targetMs - nowMs;
@@ -38,6 +40,19 @@ export function getCountdownPhase(nowMs: number, targetMs = NEW_YEAR_2027_UTC_MS
   if (diff <= 60_000) return "final_60s";
   if (diff <= 5 * 60_000) return "final_5m";
   return "normal";
+}
+
+export function isPlazaAutoUnlocked(nowMs: number, targetMs = NEW_YEAR_2027_UTC_MS): boolean {
+  return targetMs - nowMs <= PLAZA_AUTO_UNLOCK_MS;
+}
+
+export function getMidnightCelebrationRemainingMs(
+  nowMs: number,
+  targetMs = NEW_YEAR_2027_UTC_MS
+): number {
+  const elapsed = nowMs - targetMs;
+  if (elapsed < 0) return 0;
+  return Math.max(0, MIDNIGHT_CELEBRATION_DURATION_MS - elapsed);
 }
 
 export function padTwo(value: number): string {

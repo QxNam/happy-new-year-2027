@@ -562,6 +562,23 @@ function attachPartyWebSocket(server: http.Server): void {
         return;
       }
 
+      if (msg.type === "hero:arrested") {
+        const arrested = trafficStore.arrestPlayer(currentRoomId, playerId);
+        if (!arrested) return;
+        broadcastTrafficRoom(currentRoomId, {
+          type: "player:arrested",
+          playerId: arrested.playerId,
+          arrestedUntil: arrested.arrestedUntil,
+        });
+        if (arrested.autoChat) {
+          broadcastTrafficRoom(currentRoomId, {
+            type: "chat:new",
+            message: arrested.autoChat,
+          });
+        }
+        return;
+      }
+
       if (msg.type === "arrive") {
         const arr = trafficStore.markArrived(currentRoomId, playerId);
         if (!arr) return;

@@ -11,8 +11,10 @@ import {
   MessageCircle,
   Send,
   Share2,
+  Smartphone,
   Sparkles,
   Timer,
+  Unlock,
   Users,
   Volume2,
   VolumeX,
@@ -26,6 +28,7 @@ import {
   EMOJI_COOLDOWN_MS,
   getTrafficSpeedMultiplier,
   getVehicleMeta,
+  HERO_ARREST_DURATION_MS,
   HERO_CARDS,
   HERO_TRANSFORM_DURATION_MS,
   heroIdFromLuckyKind,
@@ -56,6 +59,8 @@ import type {
 import { formatMmSs, getCountdownParts, getCountdownPhase, padTwo } from "../../utils/countdown";
 import type { FireworksEngine } from "../../utils/fireworksEngine";
 import type { PlayerSession } from "../../utils/playerSession";
+import { useMobileGameLayout } from "../../utils/useMobileGameLayout";
+import { TouchDrivePad } from "./TouchDrivePad";
 import { TrafficCertificateDialog } from "./TrafficCertificateDialog";
 import {
   computeTrafficCamera,
@@ -130,6 +135,9 @@ export function TrafficView({
   const unmountedRef = useRef(false);
   const resizeFnRef = useRef<(() => void) | null>(null);
   const modalPausedDrawRef = useRef(false);
+  const { isLandscapePhone, isPortraitPhone, isMobileLayout, requestLandscapeMode } =
+    useMobileGameLayout();
+  const [rotateTipDismissed, setRotateTipDismissed] = useState(false);
 
   // Simulation refs for silky 60fps loop
   const playersRef = useRef<Map<string, RenderTrafficPlayer>>(new Map());
@@ -204,6 +212,7 @@ export function TrafficView({
   const [activeVehicle, setActiveVehicle] = useState<VehicleId>(initialSession.vehicle);
   const [obstacleAlert, setObstacleAlert] = useState<string>("");
   const [activeHeroHud, setActiveHeroHud] = useState<{ id: HeroId; secLeft: number } | null>(null);
+  const [arrestHudSec, setArrestHudSec] = useState(0);
   const heroChatTimerRef = useRef<number | null>(null);
 
   lowGraphicsRef.current = lowGraphics;
@@ -279,12 +288,15 @@ export function TrafficView({
         for (const p of event.room.players) {
           const heroRemain =
             p.heroId && p.heroUntil ? Math.max(0, p.heroUntil - event.room.serverTime) : 0;
+          const arrestRemain =
+            p.arrestedUntil ? Math.max(0, p.arrestedUntil - event.room.serverTime) : 0;
           nextPlayers.set(p.id, {
             ...p,
             renderX: p.x,
             renderY: p.y,
             moving: false,
             heroLocalUntil: heroRemain > 0 ? nowPerf + heroRemain : 0,
+            arrestedLocalUntil: arrestRemain > 0 ? nowPerf + arrestRemain : 0,
           });
           if (p.id === event.selfId) {
             setDistanceLeft(remainingMeters(p.x));
@@ -293,7 +305,9 @@ export function TrafficView({
             setCurrentTitle(p.titleId);
             setIsSelfArrived(p.arrived);
             setActiveVehicle(p.vehicle);
-            if (p.heroId && heroRemain > 0) {
+            if (arrestRemain > 0) {
+              setArrestHudSec(Math.ceil(arrestRemain / 1000));
+            } else if (p.heroId && heroRemain > 0) {
               setActiveHeroHud({ id: p.heroId, secLeft: Math.ceil(heroRemain / 1000) });
             }
           }
@@ -386,6 +400,31 @@ export function TrafficView({
         return;
       }
 
+      if (event.type === "player:arrested") {
+        const nowPerf = performance.now();
+        const serverNow = Date.now() + serverOffsetRef.current;
+        const remainMs = Math.max(800, Math.min(HERO_ARREST_DURATION_MS + 500, event.arrestedUntil - serverNow));
+        const p = playersRef.current.get(event.playerId);
+        if (p) {
+          p.heroId = null;
+          p.heroUntil = 0;
+          p.heroLocalUntil = 0;
+          p.arrestedUntil = event.arrestedUntil;
+          p.arrestedLocalUntil = nowPerf + remainMs;
+          p.speed = 0;
+          p.moving = false;
+        }
+        if (event.playerId === selfIdRef.current) {
+          if (heroChatTimerRef.current !== null) {
+            window.clearTimeout(heroChatTimerRef.current);
+            heroChatTimerRef.current = null;
+          }
+          setActiveHeroHud(null);
+          setArrestHudSec(Math.ceil(remainMs / 1000));
+        }
+        return;
+      }
+
       if (event.type === "chat:new") {
         const player = playersRef.current.get(event.message.playerId);
         if (player) {
@@ -404,13 +443,16 @@ export function TrafficView({
         if (luckyRef.current.delete(event.itemId)) {
           const pickedHeroId = event.heroId ?? heroIdFromLuckyKind(event.kind);
           const heroMeta = pickedHeroId ? HERO_CARDS[pickedHeroId] : null;
-          const label = heroMeta
-            ? `⚡ HÓA THÂN ${heroMeta.name.toUpperCase()} (10s)!`
-            : event.kind === "lixi"
-              ? "+1 Lì xì!"
-              : event.kind === "clover"
-                ? "+1 May mắn!"
-                : "+1 Pháo hoa!";
+          const label =
+            pickedHeroId === "tre_trau"
+              ? "🔥 CHÁY PHỐ! TRẺ TRÂU XÌ PO (10s)!"
+              : heroMeta
+                ? `⚡ HÓA THÂN ${heroMeta.name.toUpperCase()} (10s)!`
+                : event.kind === "lixi"
+                  ? "+1 Lì xì!"
+                  : event.kind === "clover"
+                    ? "+1 May mắn!"
+                    : "+1 Pháo hoa!";
           pickupPopsRef.current.push({
             x: event.x,
             y: event.y,
@@ -423,6 +465,7 @@ export function TrafficView({
             collector.heroId = pickedHeroId;
             collector.heroUntil = event.heroUntil ?? Date.now() + HERO_TRANSFORM_DURATION_MS;
             collector.heroLocalUntil = nowPerf + HERO_TRANSFORM_DURATION_MS;
+            collector.arrestedLocalUntil = 0;
           }
 
           if (event.playerId === selfIdRef.current) {
@@ -693,11 +736,18 @@ export function TrafficView({
       keysRef.current.delete(e.key.toLowerCase());
     };
 
+    const onBlur = () => {
+      keysRef.current.clear();
+      joystickVecRef.current = { x: 0, y: 0 };
+    };
+
     window.addEventListener("keydown", onKeyDown);
     window.addEventListener("keyup", onKeyUp);
+    window.addEventListener("blur", onBlur);
     return () => {
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("keyup", onKeyUp);
+      window.removeEventListener("blur", onBlur);
       keysRef.current.clear();
     };
   }, [joined, handleHorn, handleEmoji]);
@@ -758,8 +808,14 @@ export function TrafficView({
       const self = selfId ? playersRef.current.get(selfId) : undefined;
 
       if (self && !midnightPausedRef.current) {
+        const selfArrested = Boolean(self.arrestedLocalUntil && now < self.arrestedLocalUntil);
+        if (!selfArrested && self.arrestedLocalUntil) {
+          self.arrestedLocalUntil = 0;
+        }
         const selfHeroId: HeroId | null =
-          self.heroId && self.heroLocalUntil && now < self.heroLocalUntil ? self.heroId : null;
+          !selfArrested && self.heroId && self.heroLocalUntil && now < self.heroLocalUntil
+            ? self.heroId
+            : null;
         if (!selfHeroId && self.heroId) {
           self.heroId = null;
           self.heroLocalUntil = 0;
@@ -773,18 +829,21 @@ export function TrafficView({
           debuff.kind = null;
           debuff.label = "";
         }
-        self.slowedKind = !selfHeroActive && debuff.until > now ? debuff.kind : null;
+        self.slowedKind = !selfHeroActive && !selfArrested && debuff.until > now ? debuff.kind : null;
 
-        let vx = joystickVecRef.current.x;
-        let vy = joystickVecRef.current.y;
+        let vx = selfArrested ? 0 : joystickVecRef.current.x;
+        let vy = selfArrested ? 0 : joystickVecRef.current.y;
         const keys = keysRef.current;
-        if (keys.has("arrowleft") || keys.has("a")) vx -= 1;
-        if (keys.has("arrowright") || keys.has("d")) vx += 1;
-        if (keys.has("arrowup") || keys.has("w")) vy -= 1;
-        if (keys.has("arrowdown") || keys.has("s")) vy += 1;
+        if (!selfArrested) {
+          if (keys.has("arrowleft") || keys.has("a")) vx -= 1;
+          if (keys.has("arrowright") || keys.has("d")) vx += 1;
+          if (keys.has("arrowup") || keys.has("w")) vy -= 1;
+          if (keys.has("arrowdown") || keys.has("s")) vy += 1;
+        }
 
         let moved = false;
-        if (Math.hypot(vx, vy) > 0.08) {
+        let justArrested = false;
+        if (!selfArrested && Math.hypot(vx, vy) > 0.08) {
           const mag = Math.hypot(vx, vy);
           const nx = vx / Math.max(1, mag);
           const ny = vy / Math.max(1, mag);
@@ -795,7 +854,9 @@ export function TrafficView({
             (self.vehicle === "foot" || self.vehicle === "bicycle");
 
           let maxSpd = selfHeroActive
-            ? 315
+            ? selfHeroId === "tre_trau"
+              ? 335
+              : 315
             : onSidewalkNow
               ? meta.sidewalkSpeed
               : meta.maxSpeed;
@@ -852,17 +913,51 @@ export function TrafficView({
               const cdUntil = debuff.cooldownByObstacle.get(obs.id) ?? 0;
 
               if (selfHeroActive && selfHeroId) {
-                // Warhorse leaps over potholes/puddles & intimidates CSGT checkpoints!
-                if (obs.kind === "police_check" && now >= cdUntil) {
-                  debuff.cooldownByObstacle.set(obs.id, now + 4500);
-                  pickupPopsRef.current.push({
-                    x: obs.x,
-                    y: obs.y - 30,
-                    label: `CSGT: Ơ kìa ${HERO_CARDS[selfHeroId].name}?! Mời tướng quân đi trước!`,
-                    startedAt: now,
-                  });
+                if (obs.kind === "police_check") {
+                  if (selfHeroId === "tre_trau") {
+                    // KHẮC TINH DUY NHẤT: Đụng CSGT là bị xích cổ & thu giữ Xì Po ngay lập tức!
+                    debuff.cooldownByObstacle.set(obs.id, now + 6500);
+                    self.heroId = null;
+                    self.heroUntil = 0;
+                    self.heroLocalUntil = 0;
+                    self.arrestedLocalUntil = now + HERO_ARREST_DURATION_MS;
+                    self.speed = 0;
+                    self.moving = false;
+                    justArrested = true;
+                    candX = self.x;
+                    candY = self.y;
+                    if (heroChatTimerRef.current !== null) {
+                      window.clearTimeout(heroChatTimerRef.current);
+                      heroChatTimerRef.current = null;
+                    }
+                    pickupPopsRef.current.push({
+                      x: obs.x,
+                      y: obs.y - 30,
+                      label: "🚔 TOANG! CSGT XÍCH CỔ TRẺ TRÂU!",
+                      startedAt: now,
+                    });
+                    sendEvent({ type: "hero:arrested" });
+                    setActiveHeroHud(null);
+                    setArrestHudSec(Math.ceil(HERO_ARREST_DURATION_MS / 1000));
+                    if (soundEnabledRef.current) {
+                      soundCbRef.current.onPlayHorn?.(720, false);
+                      window.setTimeout(() => {
+                        if (!unmountedRef.current && soundEnabledRef.current) {
+                          soundCbRef.current.onPlayHorn?.(510, false);
+                        }
+                      }, 180);
+                    }
+                  } else if (now >= cdUntil) {
+                    debuff.cooldownByObstacle.set(obs.id, now + 4500);
+                    pickupPopsRef.current.push({
+                      x: obs.x,
+                      y: obs.y - 30,
+                      label: `CSGT: Ơ kìa ${HERO_CARDS[selfHeroId].name}?! Mời tướng quân đi trước!`,
+                      startedAt: now,
+                    });
+                  }
                 } else if (obs.solid) {
-                  // Warhorse smoothly vaults past stalled cars & barriers
+                  // Warhorse / Xì Po smoothly vaults past stalled cars & barriers
                   const pushDir = candY <= obs.y ? -1 : 1;
                   candX = self.x + nx * maxSpd * dt * 0.84;
                   candY = self.y + pushDir * 30 * dt + ny * maxSpd * dt * 0.85;
@@ -950,51 +1045,53 @@ export function TrafficView({
             }
           }
 
-          // Gentle soft collision against NPCs (mounted warhorse slices cleanly through traffic!)
-          for (const npc of npcsRef.current) {
-            if (Math.abs(npc.x - candX) > 105) continue;
-            if (
-              rectsOverlap(
-                candX,
-                candY,
-                (selfHeroActive ? 34 : meta.width) * 0.85,
-                (selfHeroActive ? 18 : meta.height) * 0.85,
-                npc.x,
-                npc.y,
-                npc.width * 0.9,
-                npc.height * 0.9
-              )
-            ) {
-              if (selfHeroActive) {
-                candX = self.x + nx * maxSpd * dt * 0.86;
-                candY = self.y + ny * maxSpd * dt * 0.92;
-              } else if (self.vehicle === "foot" || self.vehicle === "bicycle") {
-                candX = self.x + nx * maxSpd * dt * 0.55;
-                candY = self.y + ny * maxSpd * dt * 0.8;
-              } else {
-                const pushDir = candY <= npc.y ? -1 : 1;
-                candX = self.x + nx * maxSpd * dt * 0.26;
-                candY = self.y + pushDir * 36 * dt + ny * maxSpd * dt * 0.6;
+          if (!justArrested) {
+            // Gentle soft collision against NPCs (mounted warhorse / Xì Po slices cleanly through traffic!)
+            for (const npc of npcsRef.current) {
+              if (Math.abs(npc.x - candX) > 105) continue;
+              if (
+                rectsOverlap(
+                  candX,
+                  candY,
+                  (selfHeroActive ? 34 : meta.width) * 0.85,
+                  (selfHeroActive ? 18 : meta.height) * 0.85,
+                  npc.x,
+                  npc.y,
+                  npc.width * 0.9,
+                  npc.height * 0.9
+                )
+              ) {
+                if (selfHeroActive) {
+                  candX = self.x + nx * maxSpd * dt * 0.86;
+                  candY = self.y + ny * maxSpd * dt * 0.92;
+                } else if (self.vehicle === "foot" || self.vehicle === "bicycle") {
+                  candX = self.x + nx * maxSpd * dt * 0.55;
+                  candY = self.y + ny * maxSpd * dt * 0.8;
+                } else {
+                  const pushDir = candY <= npc.y ? -1 : 1;
+                  candX = self.x + nx * maxSpd * dt * 0.26;
+                  candY = self.y + pushDir * 36 * dt + ny * maxSpd * dt * 0.6;
+                }
+                break;
               }
-              break;
             }
-          }
 
-          const clamped = clampTrafficPosition(
-            candX,
-            candY,
-            selfHeroActive ? "motorbike" : self.vehicle
-          );
-          const stepDist = Math.hypot(clamped.x - self.x, clamped.y - self.y);
-          localDistAccum += stepDist;
-          if (nx < -0.15) self.facing = "left";
-          else if (nx > 0.15) self.facing = "right";
-          self.x = clamped.x;
-          self.y = clamped.y;
-          self.renderX = clamped.x;
-          self.renderY = clamped.y;
-          self.speed = Math.round(stepDist / Math.max(0.016, dt));
-          moved = stepDist > 0.2;
+            const clamped = clampTrafficPosition(
+              candX,
+              candY,
+              selfHeroActive ? "motorbike" : self.vehicle
+            );
+            const stepDist = Math.hypot(clamped.x - self.x, clamped.y - self.y);
+            localDistAccum += stepDist;
+            if (nx < -0.15) self.facing = "left";
+            else if (nx > 0.15) self.facing = "right";
+            self.x = clamped.x;
+            self.y = clamped.y;
+            self.renderX = clamped.x;
+            self.renderY = clamped.y;
+            self.speed = Math.round(stepDist / Math.max(0.016, dt));
+            moved = stepDist > 0.2;
+          }
         } else {
           self.speed = 0;
         }
@@ -1021,11 +1118,16 @@ export function TrafficView({
           setDistanceLeft(remainingMeters(self.x));
           setDistanceTraveled(Math.round(localDistAccum));
           const activeLabel =
-            !selfHeroActive && slowDebuffRef.current.until > now
+            !selfHeroActive && !selfArrested && slowDebuffRef.current.until > now
               ? slowDebuffRef.current.label
               : "";
           setObstacleAlert((prev) => (prev === activeLabel ? prev : activeLabel));
-          if (selfHeroId && self.heroLocalUntil) {
+          const nextArrestSec =
+            self.arrestedLocalUntil && now < self.arrestedLocalUntil
+              ? Math.max(1, Math.ceil((self.arrestedLocalUntil - now) / 1000))
+              : 0;
+          setArrestHudSec((prev) => (prev === nextArrestSec ? prev : nextArrestSec));
+          if (selfHeroId && self.heroLocalUntil && !justArrested) {
             const secLeft = Math.max(0, Math.ceil((self.heroLocalUntil - now) / 1000));
             setActiveHeroHud((prev) =>
               prev && prev.id === selfHeroId && prev.secLeft === secLeft
@@ -1158,13 +1260,13 @@ export function TrafficView({
     onSessionUpdate({ lowGraphics: next });
   };
 
-  const setPadDir = (dx: number, dy: number) => {
+  const setPadDir = useCallback((dx: number, dy: number) => {
     joystickVecRef.current = { x: dx, y: dy };
-  };
+  }, []);
 
   if (!joined) {
     return (
-      <div className="relative z-10 grid min-h-[100dvh] w-full place-items-center px-4 py-8">
+      <div className="relative z-10 grid min-h-[100dvh] w-full place-items-center overflow-y-auto px-3 py-4 sm:px-4 sm:py-8">
         <TrafficJoinCard
           initialProfile={{
             name: initialSession.name,
@@ -1192,23 +1294,41 @@ export function TrafficView({
     <div
       data-testid="traffic-boulevard-view"
       data-traffic-level={trafficLevel}
-      className="relative z-10 flex min-h-[100dvh] w-full flex-col justify-between overflow-hidden"
+      onContextMenu={(e) => {
+        if (
+          !(
+            e.target instanceof HTMLInputElement ||
+            e.target instanceof HTMLTextAreaElement ||
+            e.target instanceof HTMLElement && e.target.tagName === "CODE"
+          )
+        ) {
+          e.preventDefault();
+        }
+      }}
+      className="game-surface relative z-10 flex h-[100dvh] w-full flex-col justify-between overflow-hidden"
     >
       {/* Full-viewport Hanoi Boulevard Canvas */}
       <canvas
         ref={canvasRef}
         data-testid="traffic-canvas"
-        className="absolute inset-0 z-0 h-full w-full touch-none"
+        onContextMenu={(e) => e.preventDefault()}
+        className="game-control absolute inset-0 z-0 h-full w-full touch-none"
       />
 
-      {/* Top HUD */}
-      <header className="relative z-20 border-b border-gold/25 bg-[#190d19]/90 px-3 py-2 sm:px-5">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
+      {/* Top HUD (ultra-compact single row on landscape phones) */}
+      <header
+        className={`relative z-20 border-b border-gold/25 bg-[#190d19]/88 pl-[max(10px,env(safe-area-inset-left))] pr-[max(10px,env(safe-area-inset-right))] ${
+          isLandscapePhone ? "py-1" : "py-1.5 sm:px-5 sm:py-2"
+        }`}
+      >
+        <div className="flex items-center justify-between gap-1.5 sm:gap-2">
+          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
             <button
               type="button"
               onClick={onExit}
-              className="inline-flex min-h-[36px] items-center gap-1 rounded-full border border-gold/35 bg-[#2a1728] px-3 text-xs font-medium text-gold hover:bg-[#3a2037] cursor-pointer focus-visible:outline-2 focus-visible:outline-ivory"
+              className={`inline-flex items-center gap-1 rounded-full border border-gold/35 bg-[#2a1728] font-medium text-gold hover:bg-[#3a2037] cursor-pointer focus-visible:outline-2 focus-visible:outline-ivory ${
+                isLandscapePhone ? "min-h-[30px] px-2.5 text-[11px]" : "min-h-[34px] px-2.5 text-xs sm:min-h-[36px] sm:px-3"
+              }`}
             >
               <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
               <span className="hidden sm:inline">Thoát</span>
@@ -1217,54 +1337,71 @@ export function TrafficView({
             <div className="flex items-center gap-1.5 text-xs text-ivory/90">
               <Users className="h-3.5 w-3.5 text-gold" aria-hidden="true" />
               <span className="font-semibold tabular-nums">{playerCount}</span>
-              <span className="hidden text-gold/45 sm:inline" aria-hidden="true">
-                ·
-              </span>
-              <span className="rounded-full border border-gold/30 bg-[#2d182b] px-2 py-0.5 text-[11px] font-medium text-gold">
-                {TRAFFIC_LEVEL_LABELS[trafficLevel]}
-              </span>
+              {!isLandscapePhone && (
+                <>
+                  <span className="hidden text-gold/45 sm:inline" aria-hidden="true">
+                    ·
+                  </span>
+                  <span className="hidden rounded-full border border-gold/30 bg-[#2d182b] px-2 py-0.5 text-[11px] font-medium text-gold sm:inline">
+                    {TRAFFIC_LEVEL_LABELS[trafficLevel]}
+                  </span>
+                </>
+              )}
             </div>
           </div>
 
-          {/* Journey progress bar */}
-          <div className="hidden min-w-[200px] max-w-[320px] flex-1 items-center gap-2 md:flex">
-            <span className="text-[11px] font-semibold text-ivory tabular-nums">
-              Còn {distanceLeft}m
+          {/* Inline Journey progress bar (shown on landscape phones AND md+ screens) */}
+          <div
+            className={`${
+              isLandscapePhone ? "flex min-w-[120px] max-w-[260px]" : "hidden md:flex md:min-w-[200px] md:max-w-[320px]"
+            } flex-1 items-center gap-1.5 sm:gap-2`}
+          >
+            <span className="shrink-0 text-[11px] font-semibold text-ivory tabular-nums">
+              {distanceLeft}m
             </span>
-            <div className="h-2 flex-1 overflow-hidden rounded-full bg-[#351e34]">
+            <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-[#351e34] sm:h-2">
               <div
                 className="h-full bg-gradient-to-r from-[#f4b965] to-[#ff81ad] transition-[width] duration-200"
                 style={{ width: `${progressPct}%` }}
               />
             </div>
-            <span className="text-[11px] text-gold tabular-nums">{progressPct}%</span>
+            <span className="shrink-0 text-[11px] font-semibold text-gold tabular-nums">
+              <Sparkles className="mr-0.5 inline h-3 w-3" aria-hidden="true" />
+              {luckyCount}
+            </span>
           </div>
 
           {/* Shared VN Countdown & Quick Controls */}
-          <div className="flex items-center gap-1.5">
+          <div className="flex shrink-0 items-center gap-1 sm:gap-1.5">
             <span
-              className="inline-flex min-h-[34px] items-center gap-1.5 rounded-full border border-gold/40 bg-[#2c172b] px-2.5 text-xs font-semibold text-gold tabular-nums"
+              className={`inline-flex items-center gap-1 rounded-full border border-gold/40 bg-[#2c172b] font-semibold text-gold tabular-nums ${
+                isLandscapePhone ? "min-h-[30px] px-2 text-[11px]" : "min-h-[32px] px-2.5 text-xs sm:min-h-[34px]"
+              }`}
               title="Đồng hồ chung theo giờ Việt Nam (UTC+7)"
             >
-              <Timer className="h-3.5 w-3.5" aria-hidden="true" />
+              <Timer className="h-3 w-3 sm:h-3.5 sm:w-3.5" aria-hidden="true" />
               <span>{countdownDisplay}</span>
             </span>
 
-            <button
-              type="button"
-              onClick={() => sendEvent({ type: "start_countdown", durationMs: 10_000 })}
-              className="hidden min-h-[34px] items-center gap-1 rounded-full border border-[#ffe3ab]/60 bg-[#3a1f32] px-2.5 text-[11px] font-medium text-[#ffe3ab] hover:bg-[#4b2941] sm:inline-flex cursor-pointer focus-visible:outline-2 focus-visible:outline-ivory"
-              title="Đồng bộ đếm ngược 10 giây thử nghiệm cho cả 2 chế độ"
-            >
-              <span>Đếm 10s</span>
-            </button>
+            {!isLandscapePhone && (
+              <button
+                type="button"
+                onClick={() => sendEvent({ type: "start_countdown", durationMs: 10_000 })}
+                className="hidden min-h-[34px] items-center gap-1 rounded-full border border-[#ffe3ab]/60 bg-[#3a1f32] px-2.5 text-[11px] font-medium text-[#ffe3ab] hover:bg-[#4b2941] sm:inline-flex cursor-pointer focus-visible:outline-2 focus-visible:outline-ivory"
+                title="Đồng bộ đếm ngược 10 giây thử nghiệm cho cả 2 chế độ"
+              >
+                <span>Đếm 10s</span>
+              </button>
+            )}
 
             <button
               type="button"
               onClick={() => setCertificateOpen(true)}
               aria-label="Mở thẻ chứng nhận"
               title="Thẻ chứng nhận KẸTDOWN 2027"
-              className="grid h-[34px] w-[34px] place-items-center rounded-full border border-gold/35 bg-[#2a1728] text-gold hover:bg-[#3a2037] cursor-pointer focus-visible:outline-2 focus-visible:outline-ivory"
+              className={`grid place-items-center rounded-full border border-gold/35 bg-[#2a1728] text-gold hover:bg-[#3a2037] cursor-pointer focus-visible:outline-2 focus-visible:outline-ivory ${
+                isLandscapePhone ? "h-[30px] w-[30px]" : "h-[32px] w-[32px] sm:h-[34px] sm:w-[34px]"
+              }`}
             >
               <Award className="h-3.5 w-3.5" aria-hidden="true" />
             </button>
@@ -1273,23 +1410,27 @@ export function TrafficView({
               type="button"
               onClick={toggleSound}
               aria-label={soundEnabled ? "Tắt âm thanh" : "Bật âm thanh"}
-              className="grid h-[34px] w-[34px] place-items-center rounded-full border border-gold/35 bg-[#2a1728] text-gold hover:bg-[#3a2037] cursor-pointer focus-visible:outline-2 focus-visible:outline-ivory"
+              className={`grid place-items-center rounded-full border border-gold/35 bg-[#2a1728] text-gold hover:bg-[#3a2037] cursor-pointer focus-visible:outline-2 focus-visible:outline-ivory ${
+                isLandscapePhone ? "h-[30px] w-[30px]" : "h-[32px] w-[32px] sm:h-[34px] sm:w-[34px]"
+              }`}
             >
               {soundEnabled ? <Volume2 className="h-3.5 w-3.5" aria-hidden="true" /> : <VolumeX className="h-3.5 w-3.5" aria-hidden="true" />}
             </button>
 
-            <button
-              type="button"
-              onClick={toggleFx}
-              aria-pressed={fxEnabled}
-              aria-label={fxEnabled ? "Tắt hiệu ứng pháo hoa" : "Bật hiệu ứng pháo hoa"}
-              title={fxEnabled ? "Hiệu ứng: Bật" : "Hiệu ứng: Tắt"}
-              className={`grid h-[34px] w-[34px] place-items-center rounded-full border cursor-pointer focus-visible:outline-2 focus-visible:outline-ivory ${
-                fxEnabled ? "border-gold/50 bg-[#3a2037] text-gold" : "border-gold/25 bg-[#1e101f] text-muted"
-              }`}
-            >
-              <Zap className="h-3.5 w-3.5" aria-hidden="true" />
-            </button>
+            {!isLandscapePhone && (
+              <button
+                type="button"
+                onClick={toggleFx}
+                aria-pressed={fxEnabled}
+                aria-label={fxEnabled ? "Tắt hiệu ứng pháo hoa" : "Bật hiệu ứng pháo hoa"}
+                title={fxEnabled ? "Hiệu ứng: Bật" : "Hiệu ứng: Tắt"}
+                className={`grid h-[32px] w-[32px] place-items-center rounded-full border sm:h-[34px] sm:w-[34px] cursor-pointer focus-visible:outline-2 focus-visible:outline-ivory ${
+                  fxEnabled ? "border-gold/50 bg-[#3a2037] text-gold" : "border-gold/25 bg-[#1e101f] text-muted"
+                }`}
+              >
+                <Zap className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            )}
 
             <button
               type="button"
@@ -1297,7 +1438,7 @@ export function TrafficView({
               aria-pressed={lowGraphics}
               aria-label={lowGraphics ? "Tắt chế độ nhẹ" : "Bật chế độ nhẹ"}
               title={lowGraphics ? "Đồ họa: Nhẹ" : "Đồ họa: Cao"}
-              className={`hidden h-[34px] w-[34px] place-items-center rounded-full border sm:grid cursor-pointer focus-visible:outline-2 focus-visible:outline-ivory ${
+              className={`hidden h-[34px] w-[34px] place-items-center rounded-full border lg:grid cursor-pointer focus-visible:outline-2 focus-visible:outline-ivory ${
                 lowGraphics ? "border-gold bg-gold text-[#2d1720]" : "border-gold/35 bg-[#2a1728] text-gold"
               }`}
             >
@@ -1308,152 +1449,274 @@ export function TrafficView({
               type="button"
               onClick={handleCopyInvite}
               aria-label="Mời bạn bè"
-              className="grid h-[34px] w-[34px] place-items-center rounded-full border border-gold/35 bg-[#2a1728] text-gold hover:bg-[#3a2037] cursor-pointer focus-visible:outline-2 focus-visible:outline-ivory"
+              className={`grid place-items-center rounded-full border border-gold/35 bg-[#2a1728] text-gold hover:bg-[#3a2037] cursor-pointer focus-visible:outline-2 focus-visible:outline-ivory ${
+                isLandscapePhone ? "h-[30px] w-[30px]" : "h-[32px] w-[32px] sm:h-[34px] sm:w-[34px]"
+              }`}
             >
               {inviteCopied ? <Check className="h-3.5 w-3.5" aria-hidden="true" /> : <Share2 className="h-3.5 w-3.5" aria-hidden="true" />}
             </button>
           </div>
         </div>
 
-        {/* Mobile journey bar */}
-        <div className="mt-1.5 flex items-center gap-2 md:hidden">
-          <span className="text-[11px] font-semibold text-ivory tabular-nums">
-            Còn {distanceLeft}m
-          </span>
-          <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-[#351e34]">
-            <div
-              className="h-full bg-gradient-to-r from-[#f4b965] to-[#ff81ad] transition-[width] duration-200"
-              style={{ width: `${progressPct}%` }}
-            />
+        {/* Portrait mobile journey bar (hidden on landscape phone since it's already inline above!) */}
+        {!isLandscapePhone && (
+          <div className="mt-1 flex items-center gap-2 md:hidden">
+            <span className="text-[11px] font-semibold text-ivory tabular-nums">
+              Còn {distanceLeft}m
+            </span>
+            <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-[#351e34]">
+              <div
+                className="h-full bg-gradient-to-r from-[#f4b965] to-[#ff81ad] transition-[width] duration-200"
+                style={{ width: `${progressPct}%` }}
+              />
+            </div>
+            <span className="rounded-full border border-gold/25 bg-[#2d182b] px-1.5 py-0.5 text-[10px] font-medium text-gold">
+              {TRAFFIC_LEVEL_LABELS[trafficLevel]}
+            </span>
+            <span className="text-[11px] text-gold tabular-nums">
+              <Sparkles className="mr-0.5 inline h-3 w-3" aria-hidden="true" />
+              {luckyCount}
+            </span>
           </div>
-          <span className="text-[11px] text-gold tabular-nums">
-            <Sparkles className="mr-0.5 inline h-3 w-3" aria-hidden="true" />
-            {luckyCount}
-          </span>
-        </div>
+        )}
       </header>
 
-      {/* Center overlay: Active random event / funny road quote / final 60s & 10s countdown */}
-      <div className="pointer-events-none relative z-10 flex flex-1 flex-col items-center justify-start gap-2 px-3 pt-3 text-center">
-        {activeEvent ? (
-          <div className="rounded-2xl border border-gold/50 bg-[#231022]/90 px-4 py-1.5 shadow-[0_10px_32px_rgba(0,0,0,0.5)]">
-            <p className="m-0 text-xs font-bold text-gold">{activeEvent.title}</p>
-            <p className="m-0 text-[11px] text-ivory/90">{activeEvent.subtitle}</p>
+      {/* Center overlay: Landscape hint on portrait phone / active events / final 60s & 10s countdown */}
+      <div
+        className={`pointer-events-none relative z-10 flex flex-1 flex-col items-center justify-start px-3 text-center ${
+          isLandscapePhone ? "gap-1 pt-1.5" : "gap-1.5 pt-2.5 sm:gap-2 sm:pt-3"
+        }`}
+      >
+        {/* Helpful landscape recommendation on portrait phone */}
+        {isPortraitPhone && !rotateTipDismissed && !activeHeroHud && !midnightReached && (
+          <div className="pointer-events-auto inline-flex items-center gap-2 rounded-full border border-gold/45 bg-[#241224]/92 px-3 py-1 text-[11px] text-ivory shadow-[0_8px_24px_rgba(0,0,0,0.5)]">
+            <Smartphone className="h-3.5 w-3.5 shrink-0 rotate-90 text-gold" aria-hidden="true" />
+            <span>Xoay ngang điện thoại để lái xe rộng &amp; dễ hơn</span>
+            <button
+              type="button"
+              onClick={() => {
+                void requestLandscapeMode();
+                setRotateTipDismissed(true);
+              }}
+              className="rounded-full bg-gold px-2 py-0.5 text-[10px] font-bold text-[#2d1720] cursor-pointer"
+            >
+              Xoay
+            </button>
+            <button
+              type="button"
+              aria-label="Đóng gợi ý xoay ngang"
+              onClick={() => setRotateTipDismissed(true)}
+              className="grid h-5 w-5 place-items-center rounded-full text-muted hover:text-ivory cursor-pointer"
+            >
+              <X className="h-3 w-3" aria-hidden="true" />
+            </button>
           </div>
-        ) : (
+        )}
+
+        {activeEvent ? (
+          <div
+            className={`rounded-2xl border border-gold/50 bg-[#231022]/88 shadow-[0_10px_32px_rgba(0,0,0,0.5)] ${
+              isLandscapePhone ? "px-3 py-1" : "px-4 py-1.5"
+            }`}
+          >
+            <p className="m-0 text-[11px] font-bold text-gold sm:text-xs">{activeEvent.title}</p>
+            {!isLandscapePhone && (
+              <p className="m-0 text-[11px] text-ivory/90">{activeEvent.subtitle}</p>
+            )}
+          </div>
+        ) : !isLandscapePhone ? (
           <p className="m-0 rounded-full border border-gold/25 bg-[#1d0f1e]/82 px-3.5 py-1 text-[11px] font-medium text-gold/95 sm:text-xs">
             {TRAFFIC_FUNNY_QUOTES[quoteIdx]}
           </p>
+        ) : null}
+
+        {arrestHudSec > 0 && (
+          <div
+            className={`animate-wish-appear rounded-2xl border-2 border-red-400/80 bg-[#2a0c1c]/94 shadow-[0_12px_36px_rgba(239,68,68,0.45)] ${
+              isLandscapePhone ? "px-3 py-1" : "px-4 py-1.5"
+            }`}
+          >
+            <p className="m-0 text-[11px] font-extrabold tracking-wide text-red-200 sm:text-sm">
+              🚔 BỊ CSGT XÍCH CỔ! · <span className="tabular-nums">{arrestHudSec}s</span>
+            </p>
+            {!isLandscapePhone && (
+              <p className="m-0 text-[11px] text-rose-100/90">
+                Đụng chốt công an là khắc tinh của Trẻ Trâu — thu giữ Xì Po &amp; phóng lợn!
+              </p>
+            )}
+          </div>
         )}
 
-        {activeHeroHud && (
+        {activeHeroHud && arrestHudSec === 0 && (
           <div
-            className="animate-wish-appear rounded-2xl border px-4 py-1.5 shadow-[0_12px_36px_rgba(0,0,0,0.6)]"
+            className={`animate-wish-appear rounded-2xl border shadow-[0_12px_36px_rgba(0,0,0,0.6)] ${
+              isLandscapePhone ? "px-3 py-1" : "px-4 py-1.5"
+            }`}
             style={{
               borderColor: HERO_CARDS[activeHeroHud.id].accentColor,
               backgroundColor: "rgba(34, 12, 24, 0.92)",
             }}
           >
-            <p className="m-0 text-xs font-extrabold tracking-wide text-[#ffe9ad] sm:text-sm">
-              ⚡ HÓA THÂN {HERO_CARDS[activeHeroHud.id].name.toUpperCase()} ·{" "}
-              <span className="tabular-nums">{activeHeroHud.secLeft}s</span>
+            <p className="m-0 text-[11px] font-extrabold tracking-wide text-[#ffe9ad] sm:text-sm">
+              {activeHeroHud.id === "tre_trau"
+                ? "🔥 CHÁY PHỐ · TRẺ TRÂU XÌ PO"
+                : `⚡ HÓA THÂN ${HERO_CARDS[activeHeroHud.id].name.toUpperCase()}`}{" "}
+              · <span className="tabular-nums">{activeHeroHud.secLeft}s</span>
             </p>
-            <p className="m-0 text-[11px] text-ivory/90">
-              Cưỡi {HERO_CARDS[activeHeroHud.id].mountName} cầm {HERO_CARDS[activeHeroHud.id].weaponName} — Phi thẳng bất chấp kẹt xe & chốt CSGT!
-            </p>
+            {!isLandscapePhone && (
+              <p className="m-0 text-[11px] text-ivory/90">
+                {activeHeroHud.id === "tre_trau"
+                  ? "Cầm phóng lợn chạy Xì Po phụt khói cháy bánh — NÉ CHỐT CSGT kẻo bị xích!"
+                  : `Cưỡi ${HERO_CARDS[activeHeroHud.id].mountName} cầm ${HERO_CARDS[activeHeroHud.id].weaponName} — Phi thẳng bất chấp kẹt xe & chốt CSGT!`}
+              </p>
+            )}
           </div>
         )}
 
-        {obstacleAlert && !activeHeroHud && (
-          <span className="rounded-full border border-amber-400/65 bg-amber-950/85 px-3.5 py-1 text-xs font-semibold text-amber-200 shadow-[0_8px_24px_rgba(0,0,0,0.45)]">
+        {obstacleAlert && !activeHeroHud && arrestHudSec === 0 && (
+          <span className="rounded-full border border-amber-400/65 bg-amber-950/85 px-3 py-0.5 text-[11px] font-semibold text-amber-200 shadow-[0_8px_24px_rgba(0,0,0,0.45)] sm:px-3.5 sm:py-1 sm:text-xs">
             {obstacleAlert}
           </span>
         )}
 
-        {redLight && !activeEvent && !obstacleAlert && !activeHeroHud && (
-          <span className="rounded-full border border-rose-400/50 bg-rose-950/70 px-3 py-0.5 text-[11px] font-semibold text-rose-200">
-            Đèn đỏ phía trước · Đi bộ & xe đạp vẫn đi vỉa hè được!
+        {redLight && !activeEvent && !obstacleAlert && !activeHeroHud && arrestHudSec === 0 && (
+          <span className="rounded-full border border-rose-400/50 bg-rose-950/70 px-3 py-0.5 text-[10.5px] font-semibold text-rose-200 sm:text-[11px]">
+            Đèn đỏ phía trước · Đi bộ &amp; xe đạp vẫn đi vỉa hè được!
           </span>
         )}
 
+        {countdownSecLeft > 0 && countdownSecLeft <= 30 && !midnightReached && !isSelfArrived && (
+          <button
+            type="button"
+            onClick={handleGoToPlaza}
+            className="pointer-events-auto animate-wish-appear inline-flex min-h-[34px] items-center gap-1.5 rounded-full border border-[#ffe3ab] bg-gradient-to-r from-[#ffe5b4] to-[#f4b965] px-3.5 py-1 text-[11px] font-bold text-[#2d1720] shadow-[0_12px_36px_rgba(255,180,92,0.42)] transition-transform hover:-translate-y-0.5 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ivory sm:min-h-[38px] sm:px-4 sm:text-xs"
+          >
+            <Unlock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            <span>Quảng trường đã mở khóa 30s cuối · Vào ngay!</span>
+          </button>
+        )}
+
         {countdownPhase === "final_60s" && !midnightReached && (
-          <div className="mt-1 rounded-2xl border border-gold/55 bg-[#1f0e1f]/86 px-5 py-2 shadow-[0_14px_48px_rgba(0,0,0,0.6)]">
-            <p className="m-0 text-[10px] font-semibold tracking-[0.16em] text-gold">
+          <div
+            className={`rounded-2xl border border-gold/55 bg-[#1f0e1f]/86 shadow-[0_14px_48px_rgba(0,0,0,0.6)] ${
+              isLandscapePhone ? "px-3.5 py-1" : "mt-1 px-5 py-2"
+            }`}
+          >
+            <p className="m-0 text-[9.5px] font-semibold tracking-[0.16em] text-gold">
               60 GIÂY CUỐI CÙNG
             </p>
-            <p className="year-display m-0 font-display text-4xl font-bold leading-none tabular-nums">
+            <p
+              className={`year-display m-0 font-display font-bold leading-none tabular-nums ${
+                isLandscapePhone ? "text-2xl" : "text-4xl"
+              }`}
+            >
               {countdownSecLeft}s
             </p>
           </div>
         )}
 
         {countdownPhase === "final_10s" && !midnightReached && (
-          <div className="animate-wish-appear mt-2 rounded-3xl border border-gold/70 bg-[#1b0d1b]/88 px-9 py-4 shadow-[0_20px_70px_rgba(0,0,0,0.75)]">
-            <p className="m-0 text-xs font-semibold tracking-[0.2em] text-gold">
+          <div
+            className={`animate-wish-appear rounded-3xl border border-gold/70 bg-[#1b0d1b]/88 shadow-[0_20px_70px_rgba(0,0,0,0.75)] ${
+              isLandscapePhone ? "px-6 py-2" : "mt-2 px-9 py-4"
+            }`}
+          >
+            <p className="m-0 text-[10px] font-semibold tracking-[0.2em] text-gold sm:text-xs">
               CÙNG ĐẾM NGƯỢC
             </p>
-            <p className="year-display m-0 font-display text-7xl font-bold leading-none tabular-nums sm:text-8xl">
+            <p
+              className={`year-display m-0 font-display font-bold leading-none tabular-nums ${
+                isLandscapePhone ? "text-6xl" : "text-7xl sm:text-8xl"
+              }`}
+            >
               {countdownSecLeft}
             </p>
           </div>
         )}
       </div>
 
-      {/* Mobile touch D-pad */}
-      <div className="pointer-events-auto fixed bottom-[106px] left-3 z-20 grid grid-cols-3 gap-1 sm:hidden">
-        <span />
-        <button
-          type="button"
-          aria-label="Đi lên"
-          onPointerDown={() => setPadDir(0, -1)}
-          onPointerUp={() => setPadDir(0, 0)}
-          onPointerCancel={() => setPadDir(0, 0)}
-          onPointerLeave={() => setPadDir(0, 0)}
-          className="grid h-11 w-11 place-items-center rounded-xl border border-gold/40 bg-[#231223]/88 text-gold active:bg-gold active:text-[#2d1720]"
-        >
-          ▲
-        </button>
-        <span />
-        <button
-          type="button"
-          aria-label="Đi trái"
-          onPointerDown={() => setPadDir(-1, 0)}
-          onPointerUp={() => setPadDir(0, 0)}
-          onPointerCancel={() => setPadDir(0, 0)}
-          onPointerLeave={() => setPadDir(0, 0)}
-          className="grid h-11 w-11 place-items-center rounded-xl border border-gold/40 bg-[#231223]/88 text-gold active:bg-gold active:text-[#2d1720]"
-        >
-          ◀
-        </button>
-        <button
-          type="button"
-          aria-label="Đi xuống"
-          onPointerDown={() => setPadDir(0, 1)}
-          onPointerUp={() => setPadDir(0, 0)}
-          onPointerCancel={() => setPadDir(0, 0)}
-          onPointerLeave={() => setPadDir(0, 0)}
-          className="grid h-11 w-11 place-items-center rounded-xl border border-gold/40 bg-[#231223]/88 text-gold active:bg-gold active:text-[#2d1720]"
-        >
-          ▼
-        </button>
-        <button
-          type="button"
-          aria-label="Đi phải"
-          onPointerDown={() => setPadDir(1, 0)}
-          onPointerUp={() => setPadDir(0, 0)}
-          onPointerCancel={() => setPadDir(0, 0)}
-          onPointerLeave={() => setPadDir(0, 0)}
-          className="grid h-11 w-11 place-items-center rounded-xl border border-gold/40 bg-[#231223]/88 text-gold active:bg-gold active:text-[#2d1720]"
-        >
-          ▶
-        </button>
-      </div>
+      {/* Ergonomic Mobile Touch Controller Overlay (works seamlessly in Landscape AND Portrait!) */}
+      {isMobileLayout && (
+        <>
+          {/* Left Thumb: Pointer-captured analog virtual steering pad */}
+          <div className="pointer-events-auto fixed bottom-[max(12px,env(safe-area-inset-bottom))] left-[max(14px,env(safe-area-inset-left))] z-20">
+            <TouchDrivePad compact={isLandscapePhone} onDirectionChange={setPadDir} />
+          </div>
 
-      {/* Collapsible chat history drawer */}
+          {/* Right Thumb: Floating emoji reactions, chat drawer toggle & big Horn button */}
+          <div className="pointer-events-auto fixed right-[max(14px,env(safe-area-inset-right))] bottom-[max(12px,env(safe-area-inset-bottom))] z-20 flex flex-col items-end gap-2">
+            {/* Compact quick emoji strip */}
+            <div className="flex items-center gap-1 rounded-full border border-gold/30 bg-[#1b0d1d]/74 p-1 backdrop-blur-sm">
+              {QUICK_TRAFFIC_EMOJIS.map((em) => (
+                <button
+                  key={em}
+                  type="button"
+                  onPointerDown={(e) => {
+                    e.preventDefault();
+                    handleEmoji(em);
+                  }}
+                  onContextMenu={(e) => e.preventDefault()}
+                  aria-label={`Thả biểu cảm ${em}`}
+                  className={`game-control grid place-items-center rounded-full bg-[#2a1529]/85 active:scale-90 active:bg-gold/30 cursor-pointer ${
+                    isLandscapePhone ? "h-8 w-8 text-sm" : "h-9 w-9 text-base"
+                  }`}
+                >
+                  {em}
+                </button>
+              ))}
+            </div>
+
+            {/* Primary thumb action buttons: Chat + Big Horn */}
+            <div className="flex items-end gap-2.5">
+              <button
+                type="button"
+                aria-expanded={chatDrawerOpen}
+                aria-label="Mở khung trò chuyện"
+                onClick={() => setChatDrawerOpen((v) => !v)}
+                onContextMenu={(e) => e.preventDefault()}
+                className={`game-control relative grid place-items-center rounded-full border border-gold/45 bg-[#231123]/86 text-gold shadow-[0_8px_24px_rgba(0,0,0,0.5)] backdrop-blur-sm active:scale-95 cursor-pointer ${
+                  isLandscapePhone ? "h-11 w-11" : "h-12 w-12"
+                }`}
+              >
+                <MessageCircle className="h-5 w-5" aria-hidden="true" />
+                {messages.length > 0 && (
+                  <span className="absolute -top-1 -right-1 grid min-h-[18px] min-w-[18px] place-items-center rounded-full bg-gold px-1 text-[10px] font-bold text-[#2d1720] tabular-nums">
+                    {messages.length > 99 ? "99" : messages.length}
+                  </span>
+                )}
+              </button>
+
+              <button
+                type="button"
+                aria-label="Bấm còi xe"
+                onPointerDown={(e) => {
+                  e.preventDefault();
+                  handleHorn();
+                }}
+                onContextMenu={(e) => e.preventDefault()}
+                className={`game-control flex flex-col items-center justify-center rounded-full border-2 border-[#fff0c9] bg-gradient-to-br from-[#ffe5b4] to-[#f4b965] font-extrabold text-[#2d1720] shadow-[0_10px_28px_rgba(255,184,96,0.42)] active:scale-92 cursor-pointer ${
+                  isLandscapePhone ? "h-[58px] w-[58px]" : "h-[64px] w-[64px]"
+                }`}
+              >
+                <BellRing className="h-5 w-5 shrink-0" aria-hidden="true" />
+                <span className="mt-0.5 text-[10px] leading-none tracking-wide">CÒI</span>
+              </button>
+            </div>
+          </div>
+        </>
+      )}
+
+      {/* Collapsible chat history drawer (includes chat input on mobile so bottom stays open!) */}
       {chatDrawerOpen && (
         <aside
           aria-label="Lịch sử trò chuyện Đại lộ"
-          className="fixed right-3 bottom-[112px] z-30 flex max-h-[250px] w-[min(310px,calc(100%-24px))] flex-col rounded-2xl border border-gold/35 bg-[#1e101d]/95 p-3 shadow-[0_16px_50px_rgba(8,4,10,0.82)] sm:right-5 sm:bottom-[76px]"
+          className={`fixed right-[max(12px,env(safe-area-inset-right))] z-30 flex flex-col rounded-2xl border border-gold/40 bg-[#1e101d]/96 p-3 shadow-[0_16px_50px_rgba(8,4,10,0.85)] backdrop-blur-md ${
+            isLandscapePhone
+              ? "top-[48px] max-h-[calc(100dvh-64px)] w-[min(320px,calc(100%-24px))]"
+              : isMobileLayout
+                ? "bottom-[132px] max-h-[270px] w-[min(320px,calc(100%-24px))]"
+                : "bottom-[76px] max-h-[250px] w-[min(310px,calc(100%-24px))] sm:right-5"
+          }`}
         >
           <div className="mb-2 flex items-center justify-between border-b border-gold/20 pb-1.5">
             <span className="text-xs font-semibold text-gold">Trò chuyện ({messages.length})</span>
@@ -1489,68 +1752,93 @@ export function TrafficView({
               ))
             )}
           </div>
+          {isMobileLayout && (
+            <form onSubmit={handleSendChat} className="mt-2 flex items-center gap-1.5 border-t border-gold/20 pt-2">
+              <label htmlFor="traffic-mobile-chat-input" className="sr-only">
+                Gửi lời chúc hoặc trò chuyện trên đại lộ
+              </label>
+              <input
+                id="traffic-mobile-chat-input"
+                type="text"
+                maxLength={MAX_CHAT_LENGTH}
+                value={chatInput}
+                onChange={(e) => setChatInput(e.target.value)}
+                placeholder="Nhắn gì đó trên đại lộ…"
+                className="min-h-[36px] min-w-0 flex-1 rounded-full border border-gold/30 bg-[#120a13] px-3 text-xs text-ivory placeholder:text-muted/60 focus-visible:outline-2 focus-visible:outline-gold"
+              />
+              <button
+                type="submit"
+                aria-label="Gửi tin nhắn"
+                className="grid h-[36px] w-[36px] shrink-0 place-items-center rounded-full border border-gold/45 bg-gold text-[#2d1720] cursor-pointer"
+              >
+                <Send className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            </form>
+          )}
         </aside>
       )}
 
-      {/* Bottom control dock */}
-      <footer className="relative z-20 flex flex-col gap-2 border-t border-gold/25 bg-[#190d19]/92 px-3 py-2 sm:flex-row sm:items-center sm:justify-between sm:px-5">
-        <form onSubmit={handleSendChat} className="flex min-w-0 flex-1 items-center gap-1.5">
-          <label htmlFor="traffic-chat-input" className="sr-only">
-            Gửi lời chúc hoặc trò chuyện trên đại lộ
-          </label>
-          <input
-            id="traffic-chat-input"
-            type="text"
-            maxLength={MAX_CHAT_LENGTH}
-            value={chatInput}
-            onChange={(e) => setChatInput(e.target.value)}
-            placeholder="Gửi lời chúc trên đại lộ…"
-            className="min-h-[40px] min-w-0 flex-1 rounded-full border border-gold/30 bg-[#120a13] px-3.5 text-sm text-ivory placeholder:text-muted/60 focus-visible:outline-2 focus-visible:outline-gold"
-          />
-          <button
-            type="submit"
-            aria-label="Gửi tin nhắn"
-            className="grid h-[40px] w-[40px] shrink-0 place-items-center rounded-full border border-gold/45 bg-gold text-[#2d1720] cursor-pointer focus-visible:outline-2 focus-visible:outline-ivory"
-          >
-            <Send className="h-4 w-4" aria-hidden="true" />
-          </button>
-        </form>
+      {/* Desktop Bottom control dock (hidden on mobile so the boulevard stays wide open!) */}
+      {!isMobileLayout && (
+        <footer className="relative z-20 flex flex-col gap-2 border-t border-gold/25 bg-[#190d19]/92 px-3 py-2 sm:flex-row sm:items-center sm:justify-between sm:px-5">
+          <form onSubmit={handleSendChat} className="flex min-w-0 flex-1 items-center gap-1.5">
+            <label htmlFor="traffic-chat-input" className="sr-only">
+              Gửi lời chúc hoặc trò chuyện trên đại lộ
+            </label>
+            <input
+              id="traffic-chat-input"
+              type="text"
+              maxLength={MAX_CHAT_LENGTH}
+              value={chatInput}
+              onChange={(e) => setChatInput(e.target.value)}
+              placeholder="Gửi lời chúc trên đại lộ…"
+              className="min-h-[40px] min-w-0 flex-1 rounded-full border border-gold/30 bg-[#120a13] px-3.5 text-sm text-ivory placeholder:text-muted/60 focus-visible:outline-2 focus-visible:outline-gold"
+            />
+            <button
+              type="submit"
+              aria-label="Gửi tin nhắn"
+              className="grid h-[40px] w-[40px] shrink-0 place-items-center rounded-full border border-gold/45 bg-gold text-[#2d1720] cursor-pointer focus-visible:outline-2 focus-visible:outline-ivory"
+            >
+              <Send className="h-4 w-4" aria-hidden="true" />
+            </button>
+          </form>
 
-        <div className="flex items-center justify-between gap-1 sm:justify-end sm:gap-1.5">
-          <div className="flex items-center gap-0.5 sm:gap-1">
-            {QUICK_TRAFFIC_EMOJIS.map((em) => (
-              <button
-                key={em}
-                type="button"
-                onClick={() => handleEmoji(em)}
-                aria-label={`Thả biểu cảm ${em}`}
-                className="grid h-9 w-[30px] place-items-center rounded-full border border-gold/25 bg-[#281526] text-sm hover:border-gold/55 hover:bg-[#381e36] sm:h-[38px] sm:w-[34px] sm:text-base cursor-pointer"
-              >
-                {em}
-              </button>
-            ))}
+          <div className="flex items-center justify-between gap-1 sm:justify-end sm:gap-1.5">
+            <div className="flex items-center gap-0.5 sm:gap-1">
+              {QUICK_TRAFFIC_EMOJIS.map((em) => (
+                <button
+                  key={em}
+                  type="button"
+                  onClick={() => handleEmoji(em)}
+                  aria-label={`Thả biểu cảm ${em}`}
+                  className="game-control grid h-9 w-[30px] place-items-center rounded-full border border-gold/25 bg-[#281526] text-sm hover:border-gold/55 hover:bg-[#381e36] sm:h-[38px] sm:w-[34px] sm:text-base cursor-pointer"
+                >
+                  {em}
+                </button>
+              ))}
+            </div>
+
+            <button
+              type="button"
+              onClick={handleHorn}
+              className="game-control inline-flex min-h-[38px] items-center gap-1 whitespace-nowrap rounded-full border border-[#ffe3ab] bg-gradient-to-br from-[#ffe5b4] to-[#f4b965] px-2.5 text-[11px] font-semibold text-[#2d1720] sm:min-h-[40px] sm:gap-1.5 sm:px-3.5 sm:text-xs cursor-pointer focus-visible:outline-2 focus-visible:outline-ivory"
+            >
+              <BellRing className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span>Bấm còi</span>
+            </button>
+
+            <button
+              type="button"
+              aria-expanded={chatDrawerOpen}
+              onClick={() => setChatDrawerOpen((v) => !v)}
+              className="game-control inline-flex min-h-[38px] items-center gap-1 whitespace-nowrap rounded-full border border-gold/35 bg-[#2a1728] px-2.5 text-[11px] font-medium text-ivory/90 hover:bg-[#3a2037] sm:min-h-[40px] sm:px-3 sm:text-xs cursor-pointer focus-visible:outline-2 focus-visible:outline-ivory"
+            >
+              <MessageCircle className="h-3.5 w-3.5 shrink-0 text-gold sm:h-4 sm:w-4" aria-hidden="true" />
+              <span className="tabular-nums">{messages.length}</span>
+            </button>
           </div>
-
-          <button
-            type="button"
-            onClick={handleHorn}
-            className="inline-flex min-h-[38px] items-center gap-1 whitespace-nowrap rounded-full border border-[#ffe3ab] bg-gradient-to-br from-[#ffe5b4] to-[#f4b965] px-2.5 text-[11px] font-semibold text-[#2d1720] sm:min-h-[40px] sm:gap-1.5 sm:px-3.5 sm:text-xs cursor-pointer focus-visible:outline-2 focus-visible:outline-ivory"
-          >
-            <BellRing className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-            <span>Bấm còi</span>
-          </button>
-
-          <button
-            type="button"
-            aria-expanded={chatDrawerOpen}
-            onClick={() => setChatDrawerOpen((v) => !v)}
-            className="inline-flex min-h-[38px] items-center gap-1 whitespace-nowrap rounded-full border border-gold/35 bg-[#2a1728] px-2.5 text-[11px] font-medium text-ivory/90 hover:bg-[#3a2037] sm:min-h-[40px] sm:px-3 sm:text-xs cursor-pointer focus-visible:outline-2 focus-visible:outline-ivory"
-          >
-            <MessageCircle className="h-3.5 w-3.5 shrink-0 text-gold sm:h-4 sm:w-4" aria-hidden="true" />
-            <span className="tabular-nums">{messages.length}</span>
-          </button>
-        </div>
-      </footer>
+        </footer>
+      )}
 
       {/* Arrival modal: Đến kịp giao thừa */}
       {arrivedModalOpen && (
@@ -1558,9 +1846,9 @@ export function TrafficView({
           role="dialog"
           aria-modal="true"
           aria-label="Đến kịp giao thừa"
-          className="fixed inset-0 z-40 grid place-items-center bg-[#09040b]/78 p-4"
+          className="fixed inset-0 z-40 grid place-items-center overflow-y-auto bg-[#09040b]/78 p-3 sm:p-4"
         >
-          <div className="w-full max-w-[460px] rounded-3xl border border-gold/55 bg-[#20111f] p-6 text-center text-ivory shadow-[0_24px_80px_rgba(0,0,0,0.85)]">
+          <div className="my-auto max-h-[calc(100dvh-24px)] w-full max-w-[460px] overflow-y-auto rounded-3xl border border-gold/55 bg-[#20111f] p-5 text-center text-ivory shadow-[0_24px_80px_rgba(0,0,0,0.85)] sm:p-6">
             <p className="m-0 text-xs font-semibold tracking-[0.16em] text-gold">
               XIN CHÚC MỪNG!
             </p>
@@ -1624,9 +1912,9 @@ export function TrafficView({
           role="dialog"
           aria-modal="true"
           aria-label="Chúc mừng năm mới 2027"
-          className="fixed inset-0 z-40 grid place-items-center bg-[#09040b]/78 p-4"
+          className="fixed inset-0 z-40 grid place-items-center overflow-y-auto bg-[#09040b]/78 p-3 sm:p-4"
         >
-          <div className="w-full max-w-[500px] rounded-3xl border border-gold/60 bg-[#20111f] p-6 text-center text-ivory shadow-[0_24px_80px_rgba(0,0,0,0.85)]">
+          <div className="my-auto max-h-[calc(100dvh-24px)] w-full max-w-[500px] overflow-y-auto rounded-3xl border border-gold/60 bg-[#20111f] p-5 text-center text-ivory shadow-[0_24px_80px_rgba(0,0,0,0.85)] sm:p-6">
             <p className="m-0 text-xs font-semibold tracking-[0.18em] text-gold">
               CHÚC MỪNG NĂM MỚI 2027
             </p>

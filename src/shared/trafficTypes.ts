@@ -42,7 +42,7 @@ export type TitleId =
   | "den_kip"
   | "xuyen_nam";
 
-export type HeroId = "lu_bo" | "trieu_van" | "quan_vu" | "truong_phi";
+export type HeroId = "lu_bo" | "trieu_van" | "quan_vu" | "truong_phi" | "tre_trau";
 
 export interface HeroCardMeta {
   id: HeroId;
@@ -61,6 +61,14 @@ export interface HeroCardMeta {
 }
 
 export const HERO_TRANSFORM_DURATION_MS = 10_000;
+export const HERO_ARREST_DURATION_MS = 3_500;
+
+export const TRE_TRAU_ARREST_CHATS: ReadonlyArray<string> = [
+  "Toang rồi! Đang cháy phố thì bị các chú CSGT xích cổ luôn!",
+  "Thôi xong! Xe Xì Po lên thùng, hẹn anh em giao thừa năm sau!",
+  "Em xin lỗi chú ơi, lỡ bốc đầu nẹt pô tí thôi mà bị xích rồi!",
+  "Khắc tinh xuất hiện! Thu giữ phóng lợn & Xì Po tại chỗ!",
+];
 
 export const HERO_CARDS: Record<HeroId, HeroCardMeta> = {
   lu_bo: {
@@ -143,9 +151,35 @@ export const HERO_CARDS: Record<HeroId, HeroCardMeta> = {
       "Yên Sơn Trương Phi tới! Đọ còi với tiếng gầm của ta không?!",
     ],
   },
+  tre_trau: {
+    id: "tre_trau",
+    itemKind: "hero_tre_trau",
+    name: "Trẻ Trâu",
+    shortLabel: "THẺ TRẺ TRÂU",
+    mountName: "Xe Xì Po 2 thì",
+    weaponName: "Phóng lợn",
+    primaryColor: "#e11d48",
+    accentColor: "#ff9f1c",
+    auraColor: "#ff4d00",
+    horseColor: "#dc2626",
+    horseManeColor: "#fde047",
+    hornShout: "BRỪM BRỪM PÒ PÒ!!",
+    chats: [
+      "Xì Po 2 thì phụt khói thơm mùi dâu! Cháy phố đón giao thừa anh em ơi!",
+      "Tay cầm phóng lợn, bánh xe nổi lửa, bốc đầu lướt qua ổ gà luôn!",
+      "Nẹt pô cháy phố! Đường này của anh hết… miễn đừng gặp chốt CSGT!",
+      "Bốc đầu nhẹ cái cho cả phố trầm trồ — ơ kìa phía trước có áo vàng không?!",
+    ],
+  },
 };
 
-export const HERO_IDS: ReadonlyArray<HeroId> = ["lu_bo", "trieu_van", "quan_vu", "truong_phi"];
+export const HERO_IDS: ReadonlyArray<HeroId> = [
+  "lu_bo",
+  "trieu_van",
+  "quan_vu",
+  "truong_phi",
+  "tre_trau",
+];
 
 export const ROAD_LENGTH = 6600; // 6600m (>3x longer!) to Quảng trường giao thừa
 export const ROAD_HEIGHT = 440;
@@ -368,6 +402,7 @@ export interface TrafficPlayer {
   titleId: TitleId;
   heroId?: HeroId | null;
   heroUntil?: number;
+  arrestedUntil?: number;
 }
 
 export interface LuckyItem {
@@ -381,7 +416,8 @@ export interface LuckyItem {
     | "hero_lu_bo"
     | "hero_trieu_van"
     | "hero_quan_vu"
-    | "hero_truong_phi";
+    | "hero_truong_phi"
+    | "hero_tre_trau";
   spawnedAt: number;
 }
 
@@ -390,6 +426,7 @@ export function heroIdFromLuckyKind(kind: LuckyItem["kind"]): HeroId | null {
   if (kind === "hero_trieu_van") return "trieu_van";
   if (kind === "hero_quan_vu") return "quan_vu";
   if (kind === "hero_truong_phi") return "truong_phi";
+  if (kind === "hero_tre_trau") return "tre_trau";
   return null;
 }
 
@@ -442,6 +479,7 @@ export type TrafficClientEvent =
   | { type: "horn" }
   | { type: "emoji"; emoji: string }
   | { type: "chat"; text: string }
+  | { type: "hero:arrested" }
   | { type: "arrive" }
   | { type: "start_countdown"; durationMs?: number }
   | { type: "ping" };
@@ -461,6 +499,7 @@ export type TrafficServerEvent =
     }
   | { type: "player:horn"; playerId: string; x: number; y: number; vehicle: VehicleId; count: number }
   | { type: "player:emoji"; playerId: string; emoji: string; at: number }
+  | { type: "player:arrested"; playerId: string; arrestedUntil: number }
   | { type: "chat:new"; message: PartyChatMessage }
   | {
       type: "lucky:collected";

@@ -6,6 +6,7 @@ interface PartyModePickerModalProps {
   open: boolean;
   countdownText: string;
   plazaUnlocked: boolean;
+  autoUnlocked?: boolean;
   initialPromptPassword?: boolean;
   onUnlockAndEnterPlaza: () => void;
   onSelectTraffic: () => void;
@@ -16,6 +17,7 @@ export function PartyModePickerModal({
   open,
   countdownText,
   plazaUnlocked,
+  autoUnlocked = false,
   initialPromptPassword = false,
   onUnlockAndEnterPlaza,
   onSelectTraffic,
@@ -99,8 +101,8 @@ export function PartyModePickerModal({
                   Quảng trường giao thừa đang khóa cổng
                 </p>
                 <p className="mt-1 mb-0 text-xs leading-relaxed text-muted">
-                  Vượt qua <strong className="text-gold">Đại lộ kẹt xe</strong> để được cấp mật mã vào
-                  Quảng trường. Nếu bạn đã biết mật mã, hãy nhập ngay bên dưới!
+                  Vượt qua <strong className="text-gold">Đại lộ kẹt xe</strong> để nhận mật mã vào
+                  Quảng trường, hoặc chờ <strong className="text-gold">30 giây cuối trước giao thừa</strong> để cổng tự động mở khóa!
                 </p>
               </div>
             </div>
@@ -202,12 +204,12 @@ export function PartyModePickerModal({
                     {plazaUnlocked ? (
                       <>
                         <Unlock className="h-3 w-3" aria-hidden="true" />
-                        Đã mở khóa
+                        {autoUnlocked ? "Mở tự động · Sắp 00:00" : "Đã mở khóa"}
                       </>
                     ) : (
                       <>
                         <Lock className="h-3 w-3" aria-hidden="true" />
-                        Cần mật mã
+                        Cần mật mã · Tự mở 30s cuối
                       </>
                     )}
                   </span>
@@ -219,11 +221,15 @@ export function PartyModePickerModal({
                   Quảng trường giao thừa
                 </h3>
                 <p className="m-0 text-xs leading-relaxed text-muted">
-                  Chạy nhảy bên Hồ Gươm, trò chuyện, gom pháo hoa và cùng ngắm đại tiệc khi về 00:00.
+                  Chạy nhảy bên Hồ Gươm, uống cà phê robot MISA, đếm ngược 10s cuối và ngắm pháo hoa cùng lời chúc bay trời trong 10 phút!
                 </p>
               </div>
               <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-gold">
-                {plazaUnlocked ? "Vào quảng trường" : "Nhập mật mã để vào"}
+                {plazaUnlocked
+                  ? autoUnlocked
+                    ? "Vào quảng trường ngay"
+                    : "Vào quảng trường"
+                  : "Nhập mật mã để vào"}
                 <ArrowRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5" aria-hidden="true" />
               </span>
             </button>

@@ -19,6 +19,7 @@ import {
   computeTrafficLevel,
   EMOJI_COOLDOWN_MS,
   evaluateTrafficTitle,
+  HERO_ARREST_DURATION_MS,
   HERO_CARDS,
   HERO_IDS,
   HERO_TRANSFORM_DURATION_MS,
@@ -34,6 +35,7 @@ import {
   TRAFFIC_FINISH_X,
   TRAFFIC_MAX_LUCKY_ITEMS,
   TRAFFIC_PICKUP_RADIUS,
+  TRE_TRAU_ARREST_CHATS,
 } from "../src/shared/trafficTypes.ts";
 import type {
   HeroId,
@@ -54,6 +56,7 @@ const HERO_LUCKY_KINDS: ReadonlyArray<LuckyItem["kind"]> = [
   "hero_trieu_van",
   "hero_quan_vu",
   "hero_truong_phi",
+  "hero_tre_trau",
 ];
 const LIGHT_GREEN_MS = 14_000;
 const LIGHT_RED_MS = 8_000;
@@ -208,6 +211,7 @@ export class TrafficStore {
       titleId: room.midnightTriggered ? "xuyen_nam" : "tan_binh",
       heroId: null,
       heroUntil: 0,
+      arrestedUntil: 0,
     };
 
     room.players.set(playerId, player);
@@ -423,6 +427,35 @@ export class TrafficStore {
     return msg;
   }
 
+  public arrestPlayer(
+    rawRoomId: string,
+    playerId: string,
+    now = Date.now()
+  ): { playerId: string; arrestedUntil: number; autoChat: PartyChatMessage | null } | null {
+    const room = this.rooms.get(sanitizeRoomId(rawRoomId));
+    if (!room) return null;
+    const player = room.players.get(playerId);
+    if (!player) return null;
+
+    // Only Trẻ Trâu can be handcuffed by CSGT (or avoid duplicate triggers while already cuffed)
+    if (player.arrestedUntil && now < player.arrestedUntil) return null;
+    player.heroId = null;
+    player.heroUntil = 0;
+    player.speed = 0;
+    player.arrestedUntil = now + HERO_ARREST_DURATION_MS;
+
+    const chatText =
+      TRE_TRAU_ARREST_CHATS[
+        Math.floor(this.randomFn() * TRE_TRAU_ARREST_CHATS.length) % TRE_TRAU_ARREST_CHATS.length
+      ];
+    const autoChat = this.postChat(room.roomId, player.id, chatText, now, 0);
+    return {
+      playerId: player.id,
+      arrestedUntil: player.arrestedUntil,
+      autoChat,
+    };
+  }
+
   public markArrived(
     rawRoomId: string,
     playerId: string,
@@ -547,21 +580,34 @@ export class TrafficStore {
   }
 
   private fillLuckyItems(room: TrafficRoomState, now: number): void {
-    // Guarantee two early Three Kingdoms hero cards near the starting boulevard so players experience them quickly
+    // Guarantee an early Three Kingdoms hero card and an early Trẻ Trâu card near the start
     let hasEarlyHero = false;
+    let hasEarlyTreTrau = false;
     for (const item of room.luckyItems.values()) {
-      if (heroIdFromLuckyKind(item.kind) && item.x < 680) {
+      const hid = heroIdFromLuckyKind(item.kind);
+      if (hid && hid !== "tre_trau" && item.x < 680) {
         hasEarlyHero = true;
-        break;
+      }
+      if (hid === "tre_trau" && item.x < 780) {
+        hasEarlyTreTrau = true;
       }
     }
     if (!hasEarlyHero && room.luckyItems.size < TRAFFIC_MAX_LUCKY_ITEMS) {
       const starterHero = this.createLuckyItem(room, now, {
         forceHero: true,
-        minX: 280,
-        maxX: 520,
+        minX: 260,
+        maxX: 490,
       });
       room.luckyItems.set(starterHero.id, starterHero);
+    }
+    if (!hasEarlyTreTrau && room.luckyItems.size < TRAFFIC_MAX_LUCKY_ITEMS) {
+      const starterTreTrau = this.createLuckyItem(room, now, {
+        forceHero: true,
+        forceKind: "hero_tre_trau",
+        minX: 380,
+        maxX: 660,
+      });
+      room.luckyItems.set(starterTreTrau.id, starterTreTrau);
     }
 
     while (room.luckyItems.size < TRAFFIC_MAX_LUCKY_ITEMS) {
@@ -573,7 +619,7 @@ export class TrafficStore {
   private createLuckyItem(
     room: TrafficRoomState,
     now: number,
-    options?: { forceHero?: boolean; minX?: number; maxX?: number }
+    options?: { forceHero?: boolean; forceKind?: LuckyItem["kind"]; minX?: number; maxX?: number }
   ): LuckyItem {
     room.seq += 1;
     let x = 350;
@@ -606,12 +652,14 @@ export class TrafficStore {
       if (!overlaps) break;
     }
 
-    const spawnHero = options?.forceHero || this.randomFn() < 0.42;
-    const kind = spawnHero
-      ? HERO_LUCKY_KINDS[Math.floor(this.randomFn() * HERO_IDS.length) % HERO_IDS.length]
-      : REGULAR_LUCKY_KINDS[
-          Math.floor(this.randomFn() * REGULAR_LUCKY_KINDS.length) % REGULAR_LUCKY_KINDS.length
-        ];
+    const spawnHero = options?.forceHero || this.randomFn() < 0.44;
+    const kind = options?.forceKind
+      ? options.forceKind
+      : spawnHero
+        ? HERO_LUCKY_KINDS[Math.floor(this.randomFn() * HERO_IDS.length) % HERO_IDS.length]
+        : REGULAR_LUCKY_KINDS[
+            Math.floor(this.randomFn() * REGULAR_LUCKY_KINDS.length) % REGULAR_LUCKY_KINDS.length
+          ];
     return {
       id: `${room.roomId}-l-${room.seq}`,
       x: Math.round(x),

@@ -111,6 +111,20 @@ export interface SkyLantern {
   bornAt: number;
 }
 
+export interface FlyingSkyWish {
+  id: number;
+  screenX: number;
+  screenY: number;
+  vy: number;
+  drift: number;
+  swayPhase: number;
+  text: string;
+  author?: string;
+  accent: string;
+  scale: number;
+  bornAt: number;
+}
+
 export interface PlazaShockwave {
   x: number;
   y: number;
@@ -152,8 +166,11 @@ export interface PlazaLayout {
 }
 
 export function computePlazaLayout(canvasWidth: number, canvasHeight: number): PlazaLayout {
-  const heightRatio = canvasWidth < 640 ? 0.46 : 0.4;
-  const drawHeight = Math.max(185, Math.min(340, canvasHeight * heightRatio));
+  const isLandscapePhone = canvasHeight <= 500 && canvasWidth > canvasHeight;
+  const heightRatio = isLandscapePhone ? 0.42 : canvasWidth < 640 ? 0.46 : 0.4;
+  const minH = isLandscapePhone ? 128 : 185;
+  const maxH = isLandscapePhone ? 180 : 340;
+  const drawHeight = Math.max(minH, Math.min(maxH, canvasHeight * heightRatio));
   const drawWidth = canvasWidth;
   const offsetX = 0;
   const offsetY = canvasHeight - drawHeight;
@@ -275,6 +292,90 @@ export function drawSkyLanterns(
       ctx.fillStyle = "rgba(255, 240, 205, 0.85)";
       ctx.fillText(l.wish, 0, 25);
     }
+    ctx.restore();
+  }
+}
+
+export function drawFlyingSkyWishes(
+  ctx: CanvasRenderingContext2D,
+  wishes: FlyingSkyWish[],
+  nowMs: number
+): void {
+  for (const w of wishes) {
+    const age = (nowMs - w.bornAt) / 1000;
+    const sway = Math.sin(age * 1.15 + w.swayPhase) * 18;
+    const x = w.screenX + sway;
+    const y = w.screenY;
+    const fadeIn = Math.min(1, age * 1.5);
+    const fadeOut = y < 86 ? Math.max(0, (y + 24) / 110) : 1;
+    const alpha = fadeIn * fadeOut;
+    if (alpha <= 0.01) continue;
+
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.scale(w.scale, w.scale);
+    ctx.globalAlpha = alpha;
+
+    ctx.font = "700 13.5px 'Be Vietnam Pro', system-ui, sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    const textWidth = Math.min(310, ctx.measureText(w.text).width);
+    const padX = 20;
+    const boxW = textWidth + padX * 2;
+    const boxH = w.author ? 40 : 28;
+
+    // Luminous festive halo drifting into the night sky
+    const halo = ctx.createRadialGradient(0, 0, 6, 0, 0, boxW * 0.56);
+    halo.addColorStop(0, "rgba(255, 218, 140, 0.28)");
+    halo.addColorStop(0.55, "rgba(255, 134, 178, 0.12)");
+    halo.addColorStop(1, "rgba(255, 134, 178, 0)");
+    ctx.fillStyle = halo;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, boxW * 0.62, boxH * 1.15, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Translucent midnight-plum scroll pill with glowing gold/rose border
+    ctx.fillStyle = "rgba(26, 11, 26, 0.78)";
+    ctx.strokeStyle = w.accent;
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.roundRect(-boxW / 2, -boxH / 2, boxW, boxH, boxH / 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Twinkling flanking stars
+    const twinkle = 0.65 + 0.35 * Math.sin(nowMs * 0.008 + w.swayPhase * 2);
+    ctx.fillStyle = w.accent;
+    ctx.globalAlpha = alpha * twinkle;
+    ctx.font = "700 11px system-ui, sans-serif";
+    ctx.fillText("✦", -boxW / 2 + 11, w.author ? -5 : 0);
+    ctx.fillText("✦", boxW / 2 - 11, w.author ? -5 : 0);
+    ctx.globalAlpha = alpha;
+
+    // Main wish text
+    ctx.font = "700 13.5px 'Be Vietnam Pro', system-ui, sans-serif";
+    ctx.fillStyle = "#fff4df";
+    ctx.fillText(w.text, 0, w.author ? -6 : 0.5, boxW - 34);
+
+    // Optional sender name for live player wishes
+    if (w.author) {
+      ctx.font = "600 10px 'Be Vietnam Pro', system-ui, sans-serif";
+      ctx.fillStyle = w.accent;
+      ctx.fillText(`— ${w.author}`, 0, 10, boxW - 28);
+    }
+
+    // Subtle rising golden ember sparks beneath the floating wish
+    for (let s = 0; s < 3; s += 1) {
+      const sp = (age * 1.3 + s * 0.33) % 1;
+      const sx = (s - 1) * (boxW * 0.22) + Math.sin(age * 4 + s) * 3;
+      const sy = boxH / 2 + 5 + sp * 14;
+      ctx.fillStyle = w.accent;
+      ctx.globalAlpha = alpha * (1 - sp) * 0.72;
+      ctx.beginPath();
+      ctx.arc(sx, sy, 1.8 * (1 - sp * 0.4), 0, Math.PI * 2);
+      ctx.fill();
+    }
+
     ctx.restore();
   }
 }

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Eye, Flame, PenLine, Shuffle, Sparkles, Users } from "lucide-react";
+import { Eye, Flame, PenLine, Shuffle, Sparkles, Unlock, Users } from "lucide-react";
 import { FireworksCanvas, SkyInteractionLayer } from "./components/FireworksCanvas";
 import { FooterControls } from "./components/FooterControls";
 import { HeaderBar } from "./components/HeaderBar";
@@ -11,7 +11,14 @@ import { TrafficView } from "./components/traffic/TrafficView";
 import { WishComposerDialog } from "./components/WishComposerDialog";
 import { WishRevealCard } from "./components/WishRevealCard";
 import { DEFAULT_ROOM_ID, sanitizeRoomId } from "./shared/partyTypes";
-import { formatCountdownLabel, getCountdownParts } from "./utils/countdown";
+import {
+  formatCountdownLabel,
+  getCountdownParts,
+  getMidnightCelebrationRemainingMs,
+  isPlazaAutoUnlocked,
+  NEW_YEAR_2027_UTC_MS,
+  PLAZA_AUTO_UNLOCK_MS,
+} from "./utils/countdown";
 import type { FireworksEngine, PaceMode } from "./utils/fireworksEngine";
 import { FestiveAudioEngine, type MusicTrack } from "./utils/musicEngine";
 import { loadPlayerSession, savePlayerSession, type PlayerSession } from "./utils/playerSession";
@@ -72,20 +79,22 @@ export default function App() {
   const [promptPlazaPassword, setPromptPlazaPassword] = useState<boolean>(() => {
     if (typeof window === "undefined") return false;
     const params = new URLSearchParams(window.location.search);
-    return params.get("party") === "1" && !loadPlazaUnlocked();
+    return params.get("party") === "1" && !loadPlazaUnlocked() && !isPlazaAutoUnlocked(Date.now());
   });
   const [appMode, setAppMode] = useState<"home" | "plaza" | "traffic">(() => {
     if (typeof window === "undefined") return "home";
     const params = new URLSearchParams(window.location.search);
     if (params.get("traffic") === "1") return "traffic";
     if (params.get("autostart") === "1") return "plaza";
-    if (params.get("party") === "1" && loadPlazaUnlocked()) return "plaza";
+    if (params.get("party") === "1" && (loadPlazaUnlocked() || isPlazaAutoUnlocked(Date.now()))) {
+      return "plaza";
+    }
     return "home";
   });
   const [modePickerOpen, setModePickerOpen] = useState<boolean>(() => {
     if (typeof window === "undefined") return false;
     const params = new URLSearchParams(window.location.search);
-    return params.get("party") === "1" && !loadPlazaUnlocked();
+    return params.get("party") === "1" && !loadPlazaUnlocked() && !isPlazaAutoUnlocked(Date.now());
   });
   const [partyJoined, setPartyJoined] = useState(false);
   const [trafficJoined, setTrafficJoined] = useState(false);
@@ -100,8 +109,17 @@ export default function App() {
   const [playerSession, setPlayerSession] = useState<PlayerSession>(() =>
     loadPlayerSession("", DEFAULT_ROOM_ID)
   );
-  const [countdownParts, setCountdownParts] = useState(() => getCountdownParts(Date.now()));
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+  const homeMidnightTriggeredRef = useRef(false);
+
+  const countdownParts = getCountdownParts(nowMs);
   const countdownText = formatCountdownLabel(countdownParts);
+  const msToMidnight = NEW_YEAR_2027_UTC_MS - nowMs;
+  const autoUnlockedByCountdown = isPlazaAutoUnlocked(nowMs);
+  const effectivePlazaUnlocked = plazaUnlocked || autoUnlockedByCountdown;
+  const homeFinal30Unlocked = msToMidnight > 0 && msToMidnight <= PLAZA_AUTO_UNLOCK_MS;
+  const homeFinal10Sec =
+    msToMidnight > 0 && msToMidnight <= 10_000 ? Math.ceil(msToMidnight / 1000) : null;
 
   // Initialize audio engine once
   useEffect(() => {
@@ -113,13 +131,33 @@ export default function App() {
     };
   }, []);
 
-  // Update New Year 2027 countdown every second
+  // Update New Year 2027 clock (250ms precision during final 60s & 10-min celebration)
   useEffect(() => {
+    const isNearMidnight =
+      msToMidnight <= 60_000 && msToMidnight >= -10 * 60_000 - 2000;
     const timer = window.setInterval(() => {
-      setCountdownParts(getCountdownParts(Date.now()));
-    }, 1000);
+      setNowMs(Date.now());
+    }, isNearMidnight ? 250 : 1000);
     return () => window.clearInterval(timer);
-  }, []);
+  }, [msToMidnight <= 60_000 && msToMidnight >= -10 * 60_000 - 2000]);
+
+  // Dismiss password gate automatically when entering the final 30s before midnight
+  useEffect(() => {
+    if (autoUnlockedByCountdown && promptPlazaPassword) {
+      setPromptPlazaPassword(false);
+    }
+  }, [autoUnlockedByCountdown, promptPlazaPassword]);
+
+  // Trigger 10-minute midnight fireworks show on Home screen at exact 00:00
+  useEffect(() => {
+    if (appMode !== "home") return;
+    const remMs = getMidnightCelebrationRemainingMs(nowMs);
+    if (remMs > 0 && !homeMidnightTriggeredRef.current) {
+      homeMidnightTriggeredRef.current = true;
+      engineRef.current?.startMidnightCelebration(remMs);
+      audioRef.current?.playCheer();
+    }
+  }, [appMode, nowMs]);
 
   // Listen for shared wish hash URLs
   useEffect(() => {
@@ -387,9 +425,41 @@ export default function App() {
           <main className="relative z-10 grid place-items-center px-[clamp(16px,4.4vw,72px)] py-6 sm:py-10">
         <SkyInteractionLayer engineRef={engineRef} />
 
+        {/* Final 10-second prominent countdown overlay on Home screen */}
+        {homeFinal10Sec !== null && (
+          <div className="pointer-events-none fixed inset-x-0 top-20 z-30 flex justify-center px-4">
+            <div className="animate-wish-appear rounded-3xl border border-gold/70 bg-[#1b0e1b]/88 px-10 py-5 text-center shadow-[0_22px_80px_rgba(8,4,10,0.8)] backdrop-blur-sm">
+              <p className="m-0 text-xs font-semibold tracking-[0.22em] text-gold">
+                10 GIÂY CUỐI ĐẾN 00:00 · 2027
+              </p>
+              <p className="year-display m-0 font-display text-8xl font-bold leading-none tabular-nums sm:text-9xl">
+                {homeFinal10Sec}
+              </p>
+            </div>
+          </div>
+        )}
+
         {uiHidden ? null : !activeWish ? (
           <div className="relative z-10 mx-auto flex w-full max-w-[680px] flex-col items-center text-center">
             <div aria-hidden="true" className="hero-scrim pointer-events-none absolute -inset-x-10 -inset-y-8 -z-10" />
+
+            {homeFinal30Unlocked && (
+              <button
+                type="button"
+                onClick={() => {
+                  unlockPlaza();
+                  setPromptPlazaPassword(false);
+                  setModePickerOpen(false);
+                  setAutoJoinProfile(null);
+                  setPartyRoomId(playerSession.roomId || DEFAULT_ROOM_ID);
+                  setAppMode("plaza");
+                }}
+                className="mb-3 inline-flex min-h-[38px] animate-wish-appear items-center gap-2 rounded-full border border-[#ffe3ab] bg-gradient-to-r from-[#ffe5b4] to-[#f4b965] px-4 py-1.5 text-xs font-bold text-[#2d1720] shadow-[0_10px_30px_rgba(255,180,92,0.38)] transition-transform hover:-translate-y-0.5 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ivory"
+              >
+                <Unlock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span>Còn {Math.ceil(msToMidnight / 1000)}s · Quảng trường đã mở khóa! Vào ngay</span>
+              </button>
+            )}
 
             <p className="mb-3 flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1 text-xs font-medium tracking-[0.14em] text-gold tabular-nums sm:text-[13px]">
               <span>Tết Dương lịch</span>
@@ -553,7 +623,8 @@ export default function App() {
       <PartyModePickerModal
         open={modePickerOpen}
         countdownText={countdownText}
-        plazaUnlocked={plazaUnlocked}
+        plazaUnlocked={effectivePlazaUnlocked}
+        autoUnlocked={autoUnlockedByCountdown}
         initialPromptPassword={promptPlazaPassword}
         onUnlockAndEnterPlaza={() => {
           unlockPlaza();

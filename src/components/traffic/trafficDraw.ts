@@ -3,6 +3,7 @@ import {
   ASPHALT_MAX_Y,
   ASPHALT_MIN_Y,
   BOTTOM_SIDEWALK_MIN_Y,
+  HERO_ARREST_DURATION_MS,
   HERO_CARDS,
   HERO_TRANSFORM_DURATION_MS,
   heroIdFromLuckyKind,
@@ -27,6 +28,7 @@ export interface RenderTrafficPlayer extends TrafficPlayer {
   moving: boolean;
   slowedKind?: ObstacleKind | null;
   heroLocalUntil?: number;
+  arrestedLocalUntil?: number;
 }
 
 export interface HornWave {
@@ -73,18 +75,23 @@ export function computeTrafficCamera(
   canvasHeight: number,
   focusX: number
 ): TrafficCamera {
-  const isCompactMobile = canvasWidth < 540;
-  const targetRoadHeight = isCompactMobile
-    ? Math.min(canvasHeight * 0.56, Math.max(260, canvasHeight - 280))
-    : Math.min(canvasHeight * 0.78, Math.max(260, canvasHeight - 134));
+  const isLandscapePhone = canvasHeight <= 520 && canvasWidth > canvasHeight;
+  const isCompactPortrait = canvasWidth < 540 && canvasHeight >= canvasWidth;
+  const targetRoadHeight = isLandscapePhone
+    ? Math.min(canvasHeight * 0.84, Math.max(220, canvasHeight - 62))
+    : isCompactPortrait
+      ? Math.min(canvasHeight * 0.62, Math.max(250, canvasHeight - 230))
+      : Math.min(canvasHeight * 0.78, Math.max(260, canvasHeight - 134));
   const scale = targetRoadHeight / ROAD_HEIGHT;
   const visibleWorldWidth = canvasWidth / scale;
-  const desired = focusX - visibleWorldWidth * 0.34;
+  const desired = focusX - visibleWorldWidth * (isLandscapePhone ? 0.28 : 0.34);
   const maxCameraX = Math.max(0, ROAD_LENGTH - visibleWorldWidth);
   const cameraX = Math.min(maxCameraX, Math.max(0, desired));
-  const offsetY = isCompactMobile
-    ? Math.max(176, Math.round((canvasHeight - ROAD_HEIGHT * scale) * 0.52))
-    : Math.max(54, Math.round((canvasHeight - ROAD_HEIGHT * scale) * 0.54));
+  const offsetY = isLandscapePhone
+    ? Math.max(40, Math.round((canvasHeight - ROAD_HEIGHT * scale) * 0.62))
+    : isCompactPortrait
+      ? Math.max(132, Math.round((canvasHeight - ROAD_HEIGHT * scale) * 0.48))
+      : Math.max(54, Math.round((canvasHeight - ROAD_HEIGHT * scale) * 0.54));
   return {
     cameraX,
     scale,
@@ -623,26 +630,52 @@ function drawLuckyItem(
     ctx.roundRect(-9.5, -13.5, 19, 17, 2.5);
     ctx.fill();
 
-    // Miniature crossed spear / weapon icon inside card
-    ctx.strokeStyle = hero.accentColor;
-    ctx.lineWidth = 1.8;
-    ctx.beginPath();
-    ctx.moveTo(-6, 1);
-    ctx.lineTo(6, -11);
-    ctx.stroke();
-    ctx.fillStyle = "#fff8dc";
-    ctx.beginPath();
-    ctx.moveTo(7.5, -12.5);
-    ctx.lineTo(3, -10.5);
-    ctx.lineTo(5.5, -8);
-    ctx.closePath();
-    ctx.fill();
+    // Miniature weapon emblem inside card (flaming phóng lợn for Trẻ Trâu, spear for Three Kingdoms)
+    if (heroId === "tre_trau") {
+      // Flame crest inside card
+      ctx.fillStyle = "#ff9f1c";
+      ctx.beginPath();
+      ctx.moveTo(0, -12.5);
+      ctx.quadraticCurveTo(6, -6, 3.5, 1.5);
+      ctx.quadraticCurveTo(0, -2, -3.5, 1.5);
+      ctx.quadraticCurveTo(-6, -6, 0, -12.5);
+      ctx.closePath();
+      ctx.fill();
+      // Diagonal steel pipe + blade (phóng lợn)
+      ctx.strokeStyle = "#e2e8f0";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(-7, 2);
+      ctx.lineTo(4.5, -9.5);
+      ctx.stroke();
+      ctx.fillStyle = "#f8fafc";
+      ctx.beginPath();
+      ctx.moveTo(3, -10.5);
+      ctx.lineTo(8.5, -13);
+      ctx.lineTo(6, -7.5);
+      ctx.closePath();
+      ctx.fill();
+    } else {
+      ctx.strokeStyle = hero.accentColor;
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.moveTo(-6, 1);
+      ctx.lineTo(6, -11);
+      ctx.stroke();
+      ctx.fillStyle = "#fff8dc";
+      ctx.beginPath();
+      ctx.moveTo(7.5, -12.5);
+      ctx.lineTo(3, -10.5);
+      ctx.lineTo(5.5, -8);
+      ctx.closePath();
+      ctx.fill();
+    }
 
-    // Card star emblem at bottom
-    ctx.fillStyle = "#ffd670";
+    // Card emblem at bottom
+    ctx.fillStyle = heroId === "tre_trau" ? "#ff9f1c" : "#ffd670";
     ctx.font = "800 7px 'Be Vietnam Pro', system-ui, sans-serif";
     ctx.textAlign = "center";
-    ctx.fillText("★ ★ ★", 0, 11);
+    ctx.fillText(heroId === "tre_trau" ? "🔥 🔥 🔥" : "★ ★ ★", 0, 11);
 
     // Floating crisp hero card label above card
     ctx.font = "800 8.5px 'Be Vietnam Pro', system-ui, sans-serif";
@@ -844,29 +877,49 @@ function drawPlayerVehicle(
   lowGraphics: boolean,
   headlightGrad: CanvasGradient
 ): void {
+  const isArrested = Boolean(player.arrestedLocalUntil && nowMs < player.arrestedLocalUntil);
+  const arrestRemainingMs =
+    isArrested && player.arrestedLocalUntil ? Math.max(0, player.arrestedLocalUntil - nowMs) : 0;
   const activeHeroId: HeroId | null =
-    player.heroId && player.heroLocalUntil && nowMs < player.heroLocalUntil ? player.heroId : null;
+    !isArrested && player.heroId && player.heroLocalUntil && nowMs < player.heroLocalUntil
+      ? player.heroId
+      : null;
   const heroMeta = activeHeroId ? HERO_CARDS[activeHeroId] : null;
   const heroRemainingMs = activeHeroId && player.heroLocalUntil ? Math.max(0, player.heroLocalUntil - nowMs) : 0;
 
   const meta = getColorMeta(player.color);
-  const bumpJolt = activeHeroId
-    ? Math.sin(nowMs * 0.026) * 2.8
-    : player.slowedKind === "pothole"
-      ? Math.sin(nowMs * 0.055) * 4.2
-      : player.moving
-        ? Math.sin(nowMs * 0.018 + player.x * 0.04) * 2.2
-        : 0;
+  const bumpJolt = isArrested
+    ? Math.sin(nowMs * 0.045) * 1.4
+    : activeHeroId === "tre_trau"
+      ? (player.moving ? Math.sin(nowMs * 0.06) * 1.6 : Math.sin(nowMs * 0.04) * 0.9)
+      : activeHeroId
+        ? Math.sin(nowMs * 0.026) * 2.8
+        : player.slowedKind === "pothole"
+          ? Math.sin(nowMs * 0.055) * 4.2
+          : player.moving
+            ? Math.sin(nowMs * 0.018 + player.x * 0.04) * 2.2
+            : 0;
   const dir = player.facing === "left" ? -1 : 1;
 
   ctx.save();
   ctx.translate(player.renderX, player.renderY);
 
   // Grounded highlight ring directly beneath hooves/tires/feet
-  if (heroMeta) {
+  if (isArrested) {
+    const sirenRed = Math.floor(nowMs / 170) % 2 === 0;
+    ctx.fillStyle = sirenRed ? "rgba(239, 68, 68, 0.28)" : "rgba(59, 130, 246, 0.28)";
+    ctx.beginPath();
+    ctx.ellipse(0, 10, 32, 10, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = sirenRed ? "#f87171" : "#60a5fa";
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.ellipse(0, 10, 30, 9, 0, 0, Math.PI * 2);
+    ctx.stroke();
+  } else if (heroMeta) {
     const pulse = 0.78 + 0.22 * Math.sin(nowMs * 0.012);
     ctx.fillStyle = heroMeta.auraColor;
-    ctx.globalAlpha = 0.22 * pulse;
+    ctx.globalAlpha = (activeHeroId === "tre_trau" ? 0.3 : 0.22) * pulse;
     ctx.beginPath();
     ctx.ellipse(0, 11, 38 * pulse, 11 * pulse, 0, 0, Math.PI * 2);
     ctx.fill();
@@ -890,7 +943,10 @@ function drawPlayerVehicle(
   ctx.scale(dir, 1);
   ctx.translate(0, bumpJolt);
 
-  if (heroMeta) {
+  if (activeHeroId === "tre_trau") {
+    const seed = player.id.charCodeAt(0) * 197 + (player.id.charCodeAt(player.id.length - 1) || 0) * 73;
+    drawTreTrauRider(ctx, player.moving, nowMs, lowGraphics, seed);
+  } else if (heroMeta) {
     drawMountedHero(ctx, heroMeta.id, player.moving, nowMs, lowGraphics);
   } else if (player.vehicle === "car") {
     // Player car soft headlight cone
@@ -999,33 +1055,54 @@ function drawPlayerVehicle(
 
   ctx.restore();
 
-  // Nameplate below player (hero-styled golden badge + timer bar when transformed!)
+  // Police chains & flashing siren overlay when arrested by CSGT!
+  if (isArrested) {
+    drawArrestChainsOverlay(ctx, nowMs);
+  }
+
+  // Nameplate below player (arrested / hero-styled badge + timer bar!)
   ctx.font = "700 10.5px 'Be Vietnam Pro', system-ui, sans-serif";
   ctx.textAlign = "center";
   const heroSec = Math.ceil(heroRemainingMs / 1000);
-  const label = heroMeta
-    ? `${heroMeta.name} · ${player.name} (${heroSec}s)`
-    : isSelf
-      ? `${player.name} (bạn)`
-      : player.name;
+  const arrestSec = Math.ceil(arrestRemainingMs / 1000);
+  const label = isArrested
+    ? `🔒 BỊ CSGT XÍCH · ${player.name} (${arrestSec}s)`
+    : heroMeta
+      ? `${heroMeta.id === "tre_trau" ? "🔥 " : ""}${heroMeta.name} · ${player.name} (${heroSec}s)`
+      : isSelf
+        ? `${player.name} (bạn)`
+        : player.name;
   const pillW = ctx.measureText(label).width + 14;
-  ctx.fillStyle = heroMeta
-    ? "rgba(38, 14, 24, 0.94)"
-    : isSelf
-      ? "rgba(255, 218, 154, 0.94)"
-      : "rgba(26, 14, 28, 0.86)";
+  ctx.fillStyle = isArrested
+    ? "rgba(30, 12, 34, 0.96)"
+    : heroMeta
+      ? "rgba(38, 14, 24, 0.94)"
+      : isSelf
+        ? "rgba(255, 218, 154, 0.94)"
+        : "rgba(26, 14, 28, 0.86)";
   ctx.beginPath();
   ctx.roundRect(-pillW / 2, 17, pillW, 18, 9);
   ctx.fill();
-  if (heroMeta) {
+  if (isArrested) {
+    ctx.strokeStyle = Math.floor(nowMs / 180) % 2 === 0 ? "#ef4444" : "#3b82f6";
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+  } else if (heroMeta) {
     ctx.strokeStyle = heroMeta.accentColor;
     ctx.lineWidth = 1.4;
     ctx.stroke();
   }
-  ctx.fillStyle = heroMeta ? "#ffe9ad" : isSelf ? "#2b1620" : "#fff3e5";
+  ctx.fillStyle = isArrested ? "#fecaca" : heroMeta ? "#ffe9ad" : isSelf ? "#2b1620" : "#fff3e5";
   ctx.fillText(label, 0, 29.5);
 
-  if (heroMeta) {
+  if (isArrested) {
+    const ratio = Math.min(1, arrestRemainingMs / HERO_ARREST_DURATION_MS);
+    const barW = Math.max(46, pillW - 10);
+    ctx.fillStyle = "rgba(18, 8, 18, 0.85)";
+    ctx.fillRect(-barW / 2, 37, barW, 3.5);
+    ctx.fillStyle = Math.floor(nowMs / 180) % 2 === 0 ? "#ef4444" : "#60a5fa";
+    ctx.fillRect(-barW / 2, 37, barW * ratio, 3.5);
+  } else if (heroMeta) {
     const ratio = Math.min(1, heroRemainingMs / HERO_TRANSFORM_DURATION_MS);
     const barW = Math.max(46, pillW - 10);
     ctx.fillStyle = "rgba(18, 8, 18, 0.8)";
@@ -1424,6 +1501,407 @@ function drawMountedHero(
   ctx.fillStyle = hero.accentColor;
   ctx.beginPath();
   ctx.arc(0, 1, 3.2, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.restore();
+}
+
+function drawWheelFlame(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  radius: number,
+  nowMs: number,
+  intensity: number
+): void {
+  const flicker = Math.sin(nowMs * 0.04 + cx * 0.3) * 2.2;
+  // Outer red-orange blaze wrapping tire
+  ctx.fillStyle = "rgba(255, 69, 0, 0.88)";
+  ctx.beginPath();
+  ctx.moveTo(cx + radius * 0.7, cy + radius * 0.4);
+  ctx.quadraticCurveTo(cx - radius * 0.4, cy - radius * 1.45 - flicker, cx - radius * 1.9 - intensity * 8, cy - radius * 0.3 + flicker * 0.4);
+  ctx.quadraticCurveTo(cx - radius * 1.1, cy + radius * 0.65, cx + radius * 0.7, cy + radius * 0.4);
+  ctx.closePath();
+  ctx.fill();
+
+  // Mid orange-gold flame tongue
+  ctx.fillStyle = "rgba(255, 170, 20, 0.92)";
+  ctx.beginPath();
+  ctx.moveTo(cx + radius * 0.4, cy + radius * 0.25);
+  ctx.quadraticCurveTo(cx - radius * 0.2, cy - radius * 1.1 + flicker * 0.6, cx - radius * 1.45 - intensity * 5, cy - radius * 0.1);
+  ctx.quadraticCurveTo(cx - radius * 0.7, cy + radius * 0.5, cx + radius * 0.4, cy + radius * 0.25);
+  ctx.closePath();
+  ctx.fill();
+
+  // White-hot core spark
+  ctx.fillStyle = "#fff7cc";
+  ctx.beginPath();
+  ctx.arc(cx - radius * 0.35, cy + 0.5, radius * 0.42, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+function drawTreTrauRider(
+  ctx: CanvasRenderingContext2D,
+  moving: boolean,
+  nowMs: number,
+  lowGraphics: boolean,
+  seed: number
+): void {
+  // Periodic wheelie ("đôi khi bốc đầu khi lái xe") when moving!
+  const cycleMs = 2900;
+  const phaseMs = (nowMs + seed) % cycleMs;
+  let wheelieRatio = 0;
+  if (moving && phaseMs >= 1650 && phaseMs <= 2750) {
+    const p = (phaseMs - 1650) / 1100;
+    wheelieRatio = Math.sin(p * Math.PI);
+  }
+  const wheelieAngle = -wheelieRatio * 0.5; // up to ~28.6 deg nose-up!
+  const engineVib = Math.sin(nowMs * 0.085) * 0.9;
+
+  // --- 1. BLAZING "CHÁY PHỐ" FIRE TRAIL ON ASPHALT BEHIND BIKE ---
+  if (!lowGraphics) {
+    ctx.save();
+    // Long glowing fire tracks trailing on the road
+    const trailLen = moving ? 46 + wheelieRatio * 20 : 18;
+    const fireGrad = ctx.createLinearGradient(-12, 8, -12 - trailLen, 8);
+    fireGrad.addColorStop(0, "rgba(255, 238, 120, 0.95)");
+    fireGrad.addColorStop(0.35, "rgba(255, 115, 0, 0.8)");
+    fireGrad.addColorStop(0.75, "rgba(220, 38, 38, 0.45)");
+    fireGrad.addColorStop(1, "rgba(220, 38, 38, 0)");
+    ctx.fillStyle = fireGrad;
+    ctx.beginPath();
+    ctx.moveTo(-12, 4);
+    ctx.lineTo(-12 - trailLen, 6 + Math.sin(nowMs * 0.03) * 2.5);
+    ctx.lineTo(-12 - trailLen, 12);
+    ctx.lineTo(-12, 13);
+    ctx.closePath();
+    ctx.fill();
+
+    // Dancing street-fire licks & sparks behind the rear wheel
+    const sparkCount = wheelieRatio > 0.3 ? 6 : 4;
+    for (let i = 0; i < sparkCount; i += 1) {
+      const t = (nowMs * 0.0055 + i * (1 / sparkCount)) % 1;
+      const fx = -16 - t * (moving ? 42 : 16);
+      const fy = 8 - t * (10 + (i % 2) * 8) + Math.sin(nowMs * 0.03 + i * 2) * 2;
+      ctx.fillStyle = i % 2 === 0 ? "#fde047" : "#ff5722";
+      ctx.globalAlpha = (1 - t) * 0.9;
+      ctx.beginPath();
+      ctx.arc(fx, fy, (3.2 - t * 2) * (1 + wheelieRatio * 0.35), 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  // --- 2. 2-STROKE XÌ PO BILLOWING BLUE-WHITE EXHAUST SMOKE ("PHỤT KHÓI") ---
+  ctx.save();
+  const smokeCount = lowGraphics ? 3 : 6;
+  for (let s = 0; s < smokeCount; s += 1) {
+    const t = (nowMs * (moving ? 0.0032 : 0.0018) + s * (1 / smokeCount)) % 1;
+    const sx = -24 - t * (moving ? 58 : 30);
+    const sy = -4 - t * 18 + Math.sin(t * 7 + s * 1.9) * 4;
+    const r = 4 + t * 11;
+    ctx.fillStyle = `rgba(214, 234, 255, ${(1 - t) * 0.56})`;
+    ctx.beginPath();
+    ctx.arc(sx, sy, r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+
+  // --- 3. PIVOT BIKE + RIDER AROUND REAR AXLE FOR WHEELIES ("BỐC ĐẦU") ---
+  const rearAxleX = -14;
+  const rearAxleY = 6;
+  ctx.save();
+  ctx.translate(rearAxleX, rearAxleY);
+  ctx.rotate(wheelieAngle);
+  ctx.translate(-rearAxleX, -rearAxleY + engineVib * 0.4);
+
+  // Flaming rear & front tires ("bánh xe nổi lửa"!)
+  drawWheelFlame(ctx, -14, 6, 8, nowMs, 0.8 + wheelieRatio * 0.9);
+  drawWheelFlame(ctx, 17, 6, 7.5, nowMs + 140, wheelieRatio > 0.25 ? 0.45 : 0.75);
+
+  // Rear & front wheels (spinning silver spoked Sport rims)
+  const wheelSpin = moving ? nowMs * 0.045 : 0;
+  for (const wx of [-14, 17]) {
+    ctx.fillStyle = "#181018";
+    ctx.beginPath();
+    ctx.arc(wx, 6, 7.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = "#fb923c";
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+
+    // Inner bright rim + spinning spokes
+    ctx.strokeStyle = "#e2e8f0";
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.arc(wx, 6, 4.2, 0, Math.PI * 2);
+    ctx.stroke();
+    for (let sp = 0; sp < 3; sp += 1) {
+      const a = wheelSpin + (sp * Math.PI) / 3;
+      ctx.beginPath();
+      ctx.moveTo(wx - Math.cos(a) * 4, 6 - Math.sin(a) * 4);
+      ctx.lineTo(wx + Math.cos(a) * 4, 6 + Math.sin(a) * 4);
+      ctx.stroke();
+    }
+  }
+
+  // Prominent angled chrome 2-stroke expansion chamber exhaust ("pô Xì Po"!)
+  ctx.strokeStyle = "#94a3b8";
+  ctx.lineWidth = 3.2;
+  ctx.lineCap = "round";
+  ctx.beginPath();
+  ctx.moveTo(-2, 6);
+  ctx.lineTo(-14, 3);
+  ctx.lineTo(-27, -4);
+  ctx.stroke();
+  ctx.strokeStyle = "#f8fafc";
+  ctx.lineWidth = 1.3;
+  ctx.beginPath();
+  ctx.moveTo(-14, 2.2);
+  ctx.lineTo(-26, -4.4);
+  ctx.stroke();
+  // Exhaust muzzle pop flame!
+  if (Math.floor(nowMs / 95) % 2 === 0) {
+    ctx.fillStyle = "#fbbf24";
+    ctx.beginPath();
+    ctx.arc(-28.5, -4.8, 3.2, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Suzuki Sport ("Xì Po") slim red/white underbone frame & fairing
+  ctx.fillStyle = "#dc2626";
+  ctx.beginPath();
+  ctx.moveTo(-21, -7);
+  ctx.lineTo(-4, -8);
+  ctx.lineTo(13, -15);
+  ctx.lineTo(19, -8);
+  ctx.lineTo(12, 3);
+  ctx.lineTo(-6, 4);
+  ctx.lineTo(-17, -1);
+  ctx.closePath();
+  ctx.fill();
+
+  // Classic white racing stripe + black slim saddle
+  ctx.fillStyle = "#f8fafc";
+  ctx.beginPath();
+  ctx.moveTo(-16, -4.5);
+  ctx.lineTo(14, -11);
+  ctx.lineTo(15, -7.5);
+  ctx.lineTo(-14, -1.5);
+  ctx.closePath();
+  ctx.fill();
+
+  ctx.fillStyle = "#18181b";
+  ctx.beginPath();
+  ctx.roundRect(-16, -11, 20, 5, 2.5);
+  ctx.fill();
+
+  // Front forks & low sport handlebars
+  ctx.strokeStyle = "#cbd5e1";
+  ctx.lineWidth = 2.6;
+  ctx.beginPath();
+  ctx.moveTo(17, 6);
+  ctx.lineTo(10, -19);
+  ctx.stroke();
+  ctx.strokeStyle = "#1e293b";
+  ctx.lineWidth = 2.5;
+  ctx.beginPath();
+  ctx.moveTo(6, -19);
+  ctx.lineTo(13, -19);
+  ctx.stroke();
+
+  // Bright headlight lens
+  ctx.fillStyle = "#fef08a";
+  ctx.beginPath();
+  ctx.ellipse(15.5, -14.5, 3, 2.2, 0.2, 0, Math.PI * 2);
+  ctx.fill();
+
+  // --- 4. TRẺ TRÂU RIDER (NO HELMET, SPIKY DYED HAIR, FLIP-FLOPS!) ---
+  // Leg + flip-flop ("dép tổ ong") on footpeg
+  ctx.strokeStyle = "#334155"; // ripped shorts
+  ctx.lineWidth = 4.5;
+  ctx.beginPath();
+  ctx.moveTo(-5, -10);
+  ctx.lineTo(3, -4);
+  ctx.stroke();
+  ctx.strokeStyle = "#fde6cf"; // bare calf
+  ctx.lineWidth = 3.2;
+  ctx.beginPath();
+  ctx.moveTo(3, -4);
+  ctx.lineTo(1, 3);
+  ctx.stroke();
+  ctx.fillStyle = "#fef08a"; // dép tổ ong
+  ctx.fillRect(-1, 2, 6, 2.5);
+
+  // Flashy street hoodie / bomber torso leaning dynamically
+  const leanX = wheelieRatio > 0.2 ? -3 : 2;
+  ctx.fillStyle = "#18181b";
+  ctx.strokeStyle = "#ff2a55";
+  ctx.lineWidth = 1.4;
+  ctx.beginPath();
+  ctx.roundRect(-12 + leanX, -29, 15, 19, 5);
+  ctx.fill();
+  ctx.stroke();
+  // Neon stripe down jacket
+  ctx.fillStyle = "#ff9f1c";
+  ctx.fillRect(-6 + leanX, -28, 3, 17);
+
+  // Left arm gripping handlebar
+  ctx.strokeStyle = "#18181b";
+  ctx.lineWidth = 3.2;
+  ctx.beginPath();
+  ctx.moveTo(-2 + leanX, -24);
+  ctx.lineTo(9, -19);
+  ctx.stroke();
+
+  // Head + spiky bleached-gold/red dyed hair (NO helmet!)
+  const hx = -3 + leanX;
+  const hy = -36;
+  ctx.fillStyle = "#fde6cf";
+  ctx.beginPath();
+  ctx.arc(hx, hy, 7.6, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Iconic spiky dyed-blond/crimson "Trẻ Trâu" hair blowing back!
+  const hairWave = Math.sin(nowMs * 0.03) * 1.8;
+  ctx.fillStyle = "#facc15";
+  ctx.beginPath();
+  ctx.moveTo(hx - 6, hy - 3);
+  ctx.lineTo(hx - 14, hy - 9 + hairWave);
+  ctx.lineTo(hx - 6, hy - 8);
+  ctx.lineTo(hx - 11, hy - 15 - hairWave * 0.5);
+  ctx.lineTo(hx - 1, hy - 10);
+  ctx.lineTo(hx + 2, hy - 15 + hairWave * 0.4);
+  ctx.lineTo(hx + 7, hy - 8);
+  ctx.lineTo(hx + 6, hy - 3);
+  ctx.closePath();
+  ctx.fill();
+  // Red dye streak highlight
+  ctx.fillStyle = "#ff2a55";
+  ctx.beginPath();
+  ctx.moveTo(hx - 5, hy - 6);
+  ctx.lineTo(hx - 12, hy - 12 + hairWave * 0.5);
+  ctx.lineTo(hx - 2, hy - 9);
+  ctx.closePath();
+  ctx.fill();
+
+  // Cheeky street shades + confident grin
+  ctx.fillStyle = "#09090b";
+  ctx.fillRect(hx + 1, hy - 2.5, 6.2, 3);
+  ctx.fillStyle = "#f97316";
+  ctx.fillRect(hx + 2, hy - 2, 4.2, 1.4);
+  ctx.strokeStyle = "#7f1d1d";
+  ctx.lineWidth = 1.2;
+  ctx.beginPath();
+  ctx.arc(hx + 3.5, hy + 2, 2.2, 0.1, Math.PI * 0.85);
+  ctx.stroke();
+
+  // --- 5. CẦM PHÓNG LỢN (LONG STEEL PIPE + GLEAMING BLADE) ---
+  ctx.save();
+  const spearBob = Math.sin(nowMs * 0.028) * 0.06;
+  ctx.translate(-1 + leanX, -24);
+  ctx.rotate(-0.28 + spearBob - wheelieRatio * 0.18);
+
+  // Right arm holding steel pipe
+  ctx.strokeStyle = "#fde6cf";
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(0, 0);
+  ctx.lineTo(7, -2);
+  ctx.stroke();
+
+  // Long steel pipe ("tuýp sắt")
+  ctx.strokeStyle = "#cbd5e1";
+  ctx.lineWidth = 2.8;
+  ctx.beginPath();
+  ctx.moveTo(-22, 2);
+  ctx.lineTo(40, -6);
+  ctx.stroke();
+  // Red grip tape wrap
+  ctx.strokeStyle = "#ef4444";
+  ctx.lineWidth = 3.2;
+  ctx.beginPath();
+  ctx.moveTo(2, -1);
+  ctx.lineTo(12, -2.3);
+  ctx.stroke();
+
+  // Gleaming welded blade at tip ("lưỡi phóng lợn")
+  ctx.fillStyle = "#f8fafc";
+  ctx.strokeStyle = "#94a3b8";
+  ctx.lineWidth = 1.1;
+  ctx.beginPath();
+  ctx.moveTo(39, -8.5);
+  ctx.lineTo(59, -9.5);
+  ctx.quadraticCurveTo(51, -1, 39, -3.5);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  // Metallic shine highlight
+  ctx.strokeStyle = "#ffffff";
+  ctx.lineWidth = 1.2;
+  ctx.beginPath();
+  ctx.moveTo(43, -7);
+  ctx.lineTo(55, -8.5);
+  ctx.stroke();
+
+  ctx.restore(); // end phóng lợn
+  ctx.restore(); // end wheelie transform
+
+  // --- 6. FUNNY CALLOUT BADGE WHEN POPPING A WHEELIE! ---
+  if (wheelieRatio > 0.55) {
+    ctx.save();
+    ctx.font = "800 9.5px 'Be Vietnam Pro', system-ui, sans-serif";
+    ctx.textAlign = "center";
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = "rgba(24, 8, 12, 0.9)";
+    ctx.strokeText("BỐC ĐẦU!! 🔥", 12, -52);
+    ctx.fillStyle = "#fde047";
+    ctx.fillText("BỐC ĐẦU!! 🔥", 12, -52);
+    ctx.restore();
+  }
+}
+
+function drawArrestChainsOverlay(ctx: CanvasRenderingContext2D, nowMs: number): void {
+  const sirenRed = Math.floor(nowMs / 170) % 2 === 0;
+  ctx.save();
+
+  // Heavy metallic iron chains criss-crossing over the vehicle/avatar ("BỊ XÍCH")
+  ctx.strokeStyle = "#94a3b8";
+  ctx.lineWidth = 2.6;
+  ctx.setLineDash([4, 2.5]);
+  ctx.beginPath();
+  ctx.moveTo(-22, -14);
+  ctx.lineTo(22, 6);
+  ctx.moveTo(-22, 6);
+  ctx.lineTo(22, -14);
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  // Handcuff rings ("còng số 8") right in center
+  ctx.strokeStyle = "#e2e8f0";
+  ctx.lineWidth = 2.2;
+  ctx.beginPath();
+  ctx.arc(-5, -4, 4.5, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(5, -4, 4.5, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // Flashing mini police siren beacon above head
+  const sirenY = -44;
+  ctx.fillStyle = "#0f172a";
+  ctx.beginPath();
+  ctx.roundRect(-12, sirenY - 5, 24, 8, 3);
+  ctx.fill();
+  ctx.fillStyle = sirenRed ? "#ef4444" : "#7f1d1d";
+  ctx.fillRect(-10, sirenY - 4, 9, 6);
+  ctx.fillStyle = !sirenRed ? "#3b82f6" : "#1e3a8a";
+  ctx.fillRect(1, sirenY - 4, 9, 6);
+
+  // Siren glow
+  ctx.fillStyle = sirenRed ? "rgba(239, 68, 68, 0.35)" : "rgba(59, 130, 246, 0.35)";
+  ctx.beginPath();
+  ctx.arc(sirenRed ? -6 : 6, sirenY - 1, 14, 0, Math.PI * 2);
   ctx.fill();
 
   ctx.restore();

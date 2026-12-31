@@ -79,6 +79,40 @@ const FINALE_CUES: ReadonlyArray<CueTuple> = [
   [2440, 0.5, 0.33, "ring", IVORY, 1.4],
 ];
 
+const CELEBRATION_WAVES: ReadonlyArray<ReadonlyArray<CueTuple>> = [
+  FINALE_CUES,
+  [
+    [0, 0.2, 0.3, "willow", GOLD, 1.38],
+    [0, 0.8, 0.3, "willow", ROSE, 1.38],
+    [340, 0.38, 0.22, "star", ICE, 1.24],
+    [340, 0.62, 0.22, "star", LAVENDER, 1.24],
+    [760, 0.5, 0.19, "year", GOLD, 1.52],
+    [1180, 0.14, 0.34, "bloom", ROSE, 1.26],
+    [1180, 0.86, 0.34, "bloom", ICE, 1.26],
+    [1540, 0.5, 0.28, "ring", IVORY, 1.35],
+  ],
+  [
+    [0, 0.28, 0.24, "heart", ROSE, 1.32],
+    [0, 0.72, 0.24, "heart", GOLD, 1.32],
+    [420, 0.16, 0.32, "ring", LAVENDER, 1.25],
+    [420, 0.84, 0.32, "ring", ICE, 1.25],
+    [820, 0.5, 0.2, "willow", GOLD, 1.48],
+    [1260, 0.34, 0.3, "bloom", ROSE, 1.28],
+    [1260, 0.66, 0.3, "bloom", GOLD, 1.28],
+    [1640, 0.5, 0.22, "star", IVORY, 1.36],
+  ],
+  [
+    [0, 0.15, 0.28, "bloom", GOLD, 1.32],
+    [160, 0.32, 0.22, "ring", ROSE, 1.25],
+    [320, 0.5, 0.18, "year", GOLD, 1.5],
+    [480, 0.68, 0.22, "ring", ICE, 1.25],
+    [640, 0.85, 0.28, "bloom", LAVENDER, 1.32],
+    [1120, 0.25, 0.26, "willow", IVORY, 1.42],
+    [1120, 0.75, 0.26, "willow", GOLD, 1.42],
+    [1520, 0.5, 0.27, "heart", ROSE, 1.4],
+  ],
+];
+
 const ROUTINES: Record<PaceMode, { duration: number; cues: ReadonlyArray<readonly [number, ReadonlyArray<CueTuple>]> }> = {
   party: {
     duration: 14800,
@@ -157,6 +191,9 @@ export class FireworksEngine {
   private autoStart = 0;
   private cueIndex = 0;
   private finaleUntil = 0;
+  private celebrationUntil = 0;
+  private nextCelebrationWaveAt = 0;
+  private celebrationWaveIndex = 0;
   private autoplay = true;
   private pace: PaceMode = "party";
   private reducedMotion = false;
@@ -263,6 +300,35 @@ export class FireworksEngine {
     this.scheduleFrame();
   }
 
+  public startMidnightCelebration(durationMs = 10 * 60_000): void {
+    const now = performance.now();
+    const wasActive = this.celebrationUntil > now;
+    const targetEnd = now + Math.max(2000, durationMs);
+    this.celebrationUntil = Math.max(this.celebrationUntil, targetEnd);
+    this.finaleUntil = this.celebrationUntil;
+    this.callbacks.onFinaleChange?.(true);
+    this.clearEffects("auto");
+
+    if (!wasActive) {
+      this.celebrationWaveIndex = 1;
+      this.enqueue(FINALE_CUES, now, "finale");
+      this.addConfetti(now + 900, "finale");
+      this.nextCelebrationWaveAt = now + (this.reducedMotion ? 3600 : 2900);
+    }
+    this.scheduleFrame();
+  }
+
+  public stopMidnightCelebration(): void {
+    if (this.celebrationUntil <= 0 && this.finaleUntil <= 0) return;
+    this.celebrationUntil = 0;
+    this.nextCelebrationWaveAt = 0;
+    this.celebrationWaveIndex = 0;
+    this.setFinale(false);
+    this.clearEffects("finale");
+    this.resetRoutine(850);
+    this.scheduleFrame();
+  }
+
   public launchWishShow(tone: WishTone): void {
     this.clearEffects("wish");
     const now = performance.now();
@@ -274,11 +340,8 @@ export class FireworksEngine {
   }
 
   public toggleFinale(): boolean {
-    if (this.finaleUntil > 0) {
-      this.setFinale(false);
-      this.clearEffects("finale");
-      this.resetRoutine(850);
-      this.scheduleFrame();
+    if (this.finaleUntil > 0 || this.celebrationUntil > 0) {
+      this.stopMidnightCelebration();
       return false;
     }
     this.clearEffects("auto");
@@ -515,8 +578,30 @@ export class FireworksEngine {
     this.callbacks.onFinaleChange?.(active);
   }
 
+  private runCelebration(now: number): void {
+    if (this.celebrationUntil <= 0) return;
+    if (now >= this.celebrationUntil) {
+      this.celebrationUntil = 0;
+      this.nextCelebrationWaveAt = 0;
+      this.celebrationWaveIndex = 0;
+      this.setFinale(false);
+      this.resetRoutine(900);
+      return;
+    }
+    this.finaleUntil = this.celebrationUntil;
+    if (now >= this.nextCelebrationWaveAt) {
+      const wave = CELEBRATION_WAVES[this.celebrationWaveIndex % CELEBRATION_WAVES.length];
+      this.celebrationWaveIndex += 1;
+      this.enqueue(wave, now, "finale");
+      if (!this.reducedMotion && wave !== FINALE_CUES) {
+        this.addConfetti(now + 650, "finale");
+      }
+      this.nextCelebrationWaveAt = now + (this.reducedMotion ? 3800 : 3000);
+    }
+  }
+
   private runRoutine(now: number): void {
-    if (!this.autoplay || this.finaleUntil > 0) return;
+    if (!this.autoplay || this.finaleUntil > 0 || this.celebrationUntil > 0) return;
     const routine = ROUTINES[this.pace];
     if (now >= this.autoStart + routine.duration) {
       this.autoStart = now;
@@ -770,7 +855,9 @@ export class FireworksEngine {
     this.frameId = 0;
     if (this.destroyed) return;
 
-    if (this.finaleUntil > 0 && now >= this.finaleUntil) {
+    this.runCelebration(now);
+
+    if (this.celebrationUntil <= 0 && this.finaleUntil > 0 && now >= this.finaleUntil) {
       this.setFinale(false);
       this.resetRoutine(900);
     }
@@ -813,6 +900,7 @@ export class FireworksEngine {
       this.bursts.length > 0 ||
       this.confetti.length > 0 ||
       this.finaleUntil > 0 ||
+      this.celebrationUntil > 0 ||
       this.fadingTrail ||
       this.activeTrail
     ) {

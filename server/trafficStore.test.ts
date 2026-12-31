@@ -153,3 +153,27 @@ test("TrafficStore spawns Three Kingdoms hero cards, transforms player for 10s, 
   assert.ok(heroPickup.autoChat && heroPickup.autoChat.text.length > 0, "should emit funny hero chat");
   assert.equal(moveRes.player.heroId, heroPickup.heroId);
 });
+
+test("TrafficStore spawns Trẻ Trâu card and arrests player when caught by CSGT", () => {
+  const store = new TrafficStore(makeRng(33));
+  const now = NEW_YEAR_2027_VN_MS - 300_000;
+  const joined = store.joinPlayer("chay-pho", "tt1", "qxnam", "vermilion", "none", "motorbike", now);
+  const treTrauCard = joined.snapshot.luckyItems.find((item) => item.kind === "hero_tre_trau");
+  assert.ok(treTrauCard, "should spawn an early Trẻ Trâu card near the start");
+
+  const moveRes = store.movePlayer("chay-pho", "tt1", treTrauCard.x, treTrauCard.y, 180, "right", now + 200);
+  assert.ok(moveRes);
+  const pickup = moveRes.pickups.find((p) => p.heroId === "tre_trau");
+  assert.ok(pickup, "picking up hero_tre_trau should transform player into tre_trau");
+  assert.equal(moveRes.player.heroId, "tre_trau");
+
+  const arrested = store.arrestPlayer("chay-pho", "tt1", now + 1500);
+  assert.ok(arrested, "arrestPlayer should handcuff Trẻ Trâu when hitting CSGT");
+  assert.equal(arrested.arrestedUntil, now + 1500 + 3_500);
+  assert.ok(arrested.autoChat && arrested.autoChat.text.length > 0);
+
+  const snap = store.getRoomSnapshot("chay-pho", now + 1600);
+  const player = snap.players.find((p) => p.id === "tt1");
+  assert.equal(player?.heroId, null, "arrest should immediately clear Trẻ Trâu transformation");
+  assert.equal(player?.arrestedUntil, now + 1500 + 3_500);
+});
