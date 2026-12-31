@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Flame, PenLine, Shuffle, Sparkles, Users } from "lucide-react";
+import { Eye, Flame, PenLine, Shuffle, Sparkles, Users } from "lucide-react";
 import { FireworksCanvas, SkyInteractionLayer } from "./components/FireworksCanvas";
 import { FooterControls } from "./components/FooterControls";
 import { HeaderBar } from "./components/HeaderBar";
@@ -26,15 +26,15 @@ import {
   type WishTone,
 } from "./utils/wishes";
 
-const SCENE_STORAGE_KEY = "phao-hoa-2027-scene";
+const SCENE_STORAGE_KEY = "phao-hoa-2027-scene-v2";
 const PLAZA_UNLOCKED_STORAGE_KEY = "phao-hoa-2027-plaza-unlocked";
 
 function loadInitialScene(): SceneId {
   try {
     const saved = window.localStorage.getItem(SCENE_STORAGE_KEY);
-    return isValidScene(saved) ? saved : "saigon";
+    return isValidScene(saved) ? saved : "hanoi";
   } catch {
-    return "saigon";
+    return "hanoi";
   }
 }
 
@@ -67,6 +67,7 @@ export default function App() {
   const [activeWish, setActiveWish] = useState<WishCardData | null>(null);
   const [composerOpen, setComposerOpen] = useState(false);
   const [incomingWish, setIncomingWish] = useState<WishCardData | null>(null);
+  const [uiHidden, setUiHidden] = useState(false);
   const [plazaUnlocked, setPlazaUnlocked] = useState<boolean>(loadPlazaUnlocked);
   const [promptPlazaPassword, setPromptPlazaPassword] = useState<boolean>(() => {
     if (typeof window === "undefined") return false;
@@ -99,9 +100,8 @@ export default function App() {
   const [playerSession, setPlayerSession] = useState<PlayerSession>(() =>
     loadPlayerSession("", DEFAULT_ROOM_ID)
   );
-  const [countdownText, setCountdownText] = useState(() =>
-    formatCountdownLabel(getCountdownParts(Date.now()))
-  );
+  const [countdownParts, setCountdownParts] = useState(() => getCountdownParts(Date.now()));
+  const countdownText = formatCountdownLabel(countdownParts);
 
   // Initialize audio engine once
   useEffect(() => {
@@ -116,7 +116,7 @@ export default function App() {
   // Update New Year 2027 countdown every second
   useEffect(() => {
     const timer = window.setInterval(() => {
-      setCountdownText(formatCountdownLabel(getCountdownParts(Date.now())));
+      setCountdownParts(getCountdownParts(Date.now()));
     }, 1000);
     return () => window.clearInterval(timer);
   }, []);
@@ -131,6 +131,18 @@ export default function App() {
     window.addEventListener("hashchange", checkHash);
     return () => window.removeEventListener("hashchange", checkHash);
   }, []);
+
+  // Restore home UI when pressing Escape
+  useEffect(() => {
+    if (appMode !== "home" || !uiHidden) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setUiHidden(false);
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [appMode, uiHidden]);
 
   const handleSceneChange = useCallback((nextScene: SceneId) => {
     setScene(nextScene);
@@ -259,12 +271,17 @@ export default function App() {
     window.history.replaceState(null, "", url.pathname + url.search + url.hash);
   }, []);
 
+  const homeUiHidden = appMode === "home" && uiHidden;
+
   return (
     <div
       data-celebration-root
       data-scene={activeScene}
       data-finale={finaleActive ? "true" : "false"}
-      className="relative isolate grid min-h-[100dvh] grid-rows-[auto_1fr_auto] overflow-hidden bg-night text-ivory"
+      data-ui-hidden={homeUiHidden ? "true" : "false"}
+      className={`relative isolate grid min-h-[100dvh] overflow-hidden bg-night text-ivory ${
+        homeUiHidden ? "grid-rows-[1fr]" : "grid-rows-[auto_1fr_auto]"
+      }`}
     >
       {/* Cross-fading authentic Saigon & Hanoi (Hồ Gươm) New Year skyline backdrops */}
       {!inPartyPlaza && !inTrafficRoad && (
@@ -340,12 +357,34 @@ export default function App() {
         />
       ) : (
         <>
-          <HeaderBar scene={scene} onSceneChange={handleSceneChange} />
+          {!uiHidden && (
+            <HeaderBar
+              scene={scene}
+              onSceneChange={handleSceneChange}
+              onHideUi={() => setUiHidden(true)}
+              isNewYearReached={countdownParts.reached}
+            />
+          )}
+
+          {uiHidden && (
+            <div className="fixed top-4 right-[clamp(16px,4.4vw,72px)] z-30 flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setUiHidden(false)}
+                aria-label="Hiện lại giao diện"
+                title="Hiện lại giao diện (Esc)"
+                className="inline-flex min-h-[38px] items-center gap-1.5 whitespace-nowrap rounded-full border border-gold/35 bg-plum/70 px-3.5 text-xs font-medium text-ivory/90 backdrop-blur-md transition-all hover:border-gold/70 hover:bg-plum/95 hover:text-gold cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ivory sm:min-h-[36px] sm:text-[13px]"
+              >
+                <Eye className="h-3.5 w-3.5 shrink-0 text-gold" aria-hidden="true" />
+                <span>Hiện giao diện</span>
+              </button>
+            </div>
+          )}
 
           <main className="relative z-10 grid place-items-center px-[clamp(16px,4.4vw,72px)] py-6 sm:py-10">
         <SkyInteractionLayer engineRef={engineRef} />
 
-        {!activeWish ? (
+        {uiHidden ? null : !activeWish ? (
           <div className="relative z-10 mx-auto flex w-full max-w-[680px] flex-col items-center text-center">
             <div aria-hidden="true" className="hero-scrim pointer-events-none absolute -inset-x-10 -inset-y-8 -z-10" />
 
@@ -362,11 +401,27 @@ export default function App() {
                 Chúc mừng năm mới
               </span>
               <span
-                className={`year-display block pt-1 pb-2 text-[clamp(5.2rem,min(19vw,24vh),11.5rem)] font-bold leading-[0.86] tracking-[-0.055em] ${
+                aria-label={countdownParts.reached ? "2027" : "2026 chuyển sang 2027"}
+                className={`block pt-1 pb-2 text-[clamp(5.2rem,min(19vw,24vh),11.5rem)] font-bold leading-[0.86] tracking-[-0.055em] ${
                   finaleActive ? "year-display-finale" : ""
                 }`}
               >
-                2027
+                <span aria-hidden="true" className="inline-flex items-baseline justify-center">
+                  <span className="year-display">202</span>
+                  <span
+                    className={`year-digit-slot relative inline-grid place-items-center align-baseline ${
+                      countdownParts.reached ? "year-digit-settled" : "year-digit-rolling"
+                    }`}
+                  >
+                    <span className="invisible col-start-1 row-start-1 select-none">7</span>
+                    <span className="year-display year-digit-six pointer-events-none col-start-1 row-start-1 select-none">
+                      6
+                    </span>
+                    <span className="year-display year-digit-seven pointer-events-none col-start-1 row-start-1 select-none">
+                      7
+                    </span>
+                  </span>
+                </span>
               </span>
             </h1>
 
@@ -392,7 +447,7 @@ export default function App() {
                   maxLength={MAX_RECIPIENT_LENGTH}
                   value={recipient}
                   onChange={(e) => setRecipient(e.target.value)}
-                  placeholder="Tên người nhận (tùy chọn)…"
+                  placeholder="Tên người nhận (ví dụ: qxnam)…"
                   className="min-h-[44px] min-w-0 flex-1 rounded-xl border border-gold/30 bg-[#150d17] px-3.5 text-sm text-ivory placeholder:text-muted/65 focus-visible:outline-2 focus-visible:outline-gold"
                 />
 
@@ -476,17 +531,19 @@ export default function App() {
         )}
           </main>
 
-          <FooterControls
-            autoplay={autoplay}
-            pace={pace}
-            musicPlaying={musicPlaying}
-            musicTrack={musicTrack}
-            musicError={musicError}
-            onAutoplayChange={setAutoplay}
-            onPaceChange={setPace}
-            onMusicToggle={handleMusicToggle}
-            onTrackChange={handleTrackChange}
-          />
+          {!uiHidden && (
+            <FooterControls
+              autoplay={autoplay}
+              pace={pace}
+              musicPlaying={musicPlaying}
+              musicTrack={musicTrack}
+              musicError={musicError}
+              onAutoplayChange={setAutoplay}
+              onPaceChange={setPace}
+              onMusicToggle={handleMusicToggle}
+              onTrackChange={handleTrackChange}
+            />
+          )}
         </>
       )}
 

@@ -181,7 +181,7 @@ export function WishComposerDialog({
                 onRecipientChange(e.target.value);
                 clearShare();
               }}
-              placeholder="Tên người nhận (tùy chọn)"
+              placeholder="Ví dụ: qxnam (tùy chọn)"
               className="mt-1.5 min-h-[44px] w-full rounded-xl border border-gold/35 bg-[#170f19] px-3 text-sm font-normal text-ivory placeholder:text-muted/55 focus-visible:outline-2 focus-visible:outline-gold"
             />
           </label>

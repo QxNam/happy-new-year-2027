@@ -139,6 +139,6 @@ export function readSharedWish(hash: string): WishCardData | null {
     message,
     to,
     tone: isValidTone(tone) ? tone : "warm",
-    scene: isValidScene(scene) ? scene : "saigon",
+    scene: isValidScene(scene) ? scene : "hanoi",
   };
 }

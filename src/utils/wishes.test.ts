@@ -60,6 +60,6 @@ test("readSharedWish returns null on invalid hash or falls back on unknown tone/
     message: "Chuc vui",
     to: "An",
     tone: "warm",
-    scene: "saigon",
+    scene: "hanoi",
   });
 });

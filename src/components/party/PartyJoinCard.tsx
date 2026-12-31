@@ -89,7 +89,7 @@ export function PartyJoinCard({
                 setName(e.target.value);
                 if (validationError) setValidationError("");
               }}
-              placeholder="Ví dụ: Lan Anh"
+              placeholder="Ví dụ: qxnam"
               className="mt-1.5 min-h-[44px] w-full rounded-xl border border-gold/35 bg-[#150c16] px-3.5 text-sm font-normal text-ivory placeholder:text-muted/55 focus-visible:outline-2 focus-visible:outline-gold"
             />
           </label>

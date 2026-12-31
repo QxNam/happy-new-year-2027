@@ -58,6 +58,18 @@
   background-repeat: no-repeat;
 }
 
+[data-ui-hidden="true"] .scene-saigon {
+  background-image:
+    linear-gradient(180deg, rgba(16, 9, 16, 0.2) 0%, rgba(16, 9, 16, 0) 24%, rgba(16, 9, 16, 0) 76%, rgba(16, 9, 16, 0.22) 100%),
+    url("/assets/aistudio/dem-giao-thua_5fe9ac6a.jpg");
+}
+
+[data-ui-hidden="true"] .scene-hanoi {
+  background-image:
+    linear-gradient(180deg, rgba(16, 9, 16, 0.2) 0%, rgba(16, 9, 16, 0) 24%, rgba(16, 9, 16, 0) 76%, rgba(16, 9, 16, 0.22) 100%),
+    url("/assets/aistudio/ho-guom-giao-thua_d50754ad.jpg");
+}
+
 .scene-hanoi-party {
   bottom: clamp(185px, 40dvh, 340px);
   background-image:
@@ -107,11 +119,97 @@ dialog::backdrop {
   background: rgba(11, 5, 12, 0.84);
 }
 
+.year-digit-slot {
+  padding-block: 0.24em;
+  margin-block: -0.24em;
+  padding-inline: 0.08em;
+  margin-inline: -0.06em;
+  -webkit-mask-image: linear-gradient(
+    180deg,
+    transparent 0%,
+    rgba(0, 0, 0, 0.55) 14%,
+    #000 30%,
+    #000 74%,
+    rgba(0, 0, 0, 0.55) 89%,
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    180deg,
+    transparent 0%,
+    rgba(0, 0, 0, 0.55) 14%,
+    #000 30%,
+    #000 74%,
+    rgba(0, 0, 0, 0.55) 89%,
+    transparent 100%
+  );
+}
+
+.year-digit-six {
+  transform: translateY(-28%) scale(0.92);
+  opacity: 0.5;
+  transition: transform 0.9s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.9s ease;
+}
+
+.year-digit-seven {
+  transform: translateY(20%) scale(0.98);
+  opacity: 0.95;
+  transition: transform 0.9s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.9s ease;
+}
+
+.year-digit-rolling .year-digit-six {
+  animation: digit-six-depart 4.2s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite;
+}
+
+.year-digit-rolling .year-digit-seven {
+  animation: digit-seven-arrive 4.2s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite;
+}
+
+.year-digit-settled {
+  -webkit-mask-image: none;
+  mask-image: none;
+}
+
+.year-digit-settled .year-digit-six {
+  transform: translateY(-88%) scale(0.84);
+  opacity: 0;
+}
+
+.year-digit-settled .year-digit-seven {
+  transform: translateY(0%) scale(1);
+  opacity: 1;
+}
+
+@keyframes digit-six-depart {
+  0%, 100% {
+    transform: translateY(-24%) scale(0.93);
+    opacity: 0.58;
+  }
+  50% {
+    transform: translateY(-42%) scale(0.88);
+    opacity: 0.28;
+  }
+}
+
+@keyframes digit-seven-arrive {
+  0%, 100% {
+    transform: translateY(24%) scale(0.97);
+    opacity: 0.86;
+  }
+  50% {
+    transform: translateY(7%) scale(1.01);
+    opacity: 1;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-wish-appear {
     animation: none;
   }
   .year-display-finale {
     filter: drop-shadow(0 8px 34px rgba(224, 132, 66, 0.36));
+  }
+  .year-digit-rolling .year-digit-six,
+  .year-digit-rolling .year-digit-seven {
+    animation: none;
   }
 }
