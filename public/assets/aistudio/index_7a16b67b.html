@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="description" content="Thắp sáng bầu trời bằng pháo hoa và gửi lời chúc bình an, hạnh phúc cho năm mới 2027.">
+  <meta name="theme-color" content="#100910">
+  <title>Chúc mừng năm mới 2027</title>
+  <link rel="icon" type="image/png" href="assets/favicon.png">
+  <link rel="stylesheet" href="styles.css">
+  <script src="fireworks.js" defer></script>
+  <script src="music.js" defer></script>
+  <script src="scenes.js" defer></script>
+  <script src="wishes.js" defer></script>
+</head>
+<body>
+  <div class="celebration">
+    <canvas id="sky" aria-hidden="true"></canvas>
+
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">✳</span>
+        <span>ĐÊM GIAO THỪA</span>
+      </div>
+      <div class="locations" role="group" aria-label="Cảnh nền">
+        <input id="scene-saigon" name="scene" type="radio" value="saigon" checked>
+        <label for="scene-saigon">Sài Gòn</label>
+        <input id="scene-hanoi" name="scene" type="radio" value="hanoi">
+        <label for="scene-hanoi">Hà Nội</label>
+      </div>
+      <div class="header-meta">
+        <time datetime="2027-01-01">01.01.2027</time>
+        <span class="creator">create by qxnam</span>
+      </div>
+    </header>
+
+    <main id="celebration">
+      <div class="drawing-surface" aria-hidden="true"></div>
+      <div class="message" id="greeting">
+        <p class="intro"><span aria-hidden="true">✦</span> TẾT DƯƠNG LỊCH <span aria-hidden="true">✦</span></p>
+        <h1><span class="salutation">Chúc mừng năm mới</span> <span class="year">2027</span></h1>
+        <div class="ornament" aria-hidden="true">✦</div>
+        <p class="wish">Chúc bạn và những người thân yêu một năm mới<br class="desktop-break"> thật <strong>bình an</strong> và tràn đầy <strong>hạnh phúc</strong>.</p>
+        <div class="actions">
+          <button class="launch" id="launch" type="button">
+            <span aria-hidden="true">✳</span> Bắn pháo hoa
+          </button>
+          <button class="launch finale" id="finale" type="button" aria-pressed="false">
+            <span aria-hidden="true">✦</span> <span id="finale-label">Màn cao trào</span>
+          </button>
+          <button class="launch wish-launch" id="write-wish" type="button">
+            <span aria-hidden="true">✧</span> Điều ước 2027
+          </button>
+        </div>
+      </div>
+      <section class="wish-reveal" id="wish-reveal" aria-labelledby="wish-title" hidden>
+        <h2 id="wish-title" tabindex="-1">Điều ước 2027</h2>
+        <p id="wish-to"></p>
+        <blockquote id="wish-text"></blockquote>
+        <button class="launch finale" id="close-wish" type="button">Quay lại</button>
+      </section>
+    </main>
+
+    <footer class="controls">
+      <p class="tip"><span aria-hidden="true">✧</span> Chạm để bắn, kéo trên bầu trời để vẽ pháo hoa</p>
+      <div class="show-controls">
+        <label class="auto">
+          <input id="auto" type="checkbox">
+          <span class="switch" aria-hidden="true"></span>
+          <span>Pháo hoa tự động</span>
+        </label>
+        <select id="pace" aria-label="Chế độ pháo hoa tự động">
+          <option value="party">Đại tiệc</option>
+          <option value="gentle">Nhẹ nhàng</option>
+        </select>
+        <button id="music-toggle" class="music-toggle" type="button" aria-label="Nhạc nền" aria-pressed="false" title="Bật nhạc nền">
+          <span aria-hidden="true">♫</span>
+        </button>
+        <span id="music-status" class="music-status" role="status"></span>
+      </div>
+    </footer>
+    <audio id="music" src="assets/giai-dieu-giao-thua.m4a" preload="none" loop></audio>
+  </div>
+
+  <dialog class="wish-dialog" id="wish-editor" aria-labelledby="wish-editor-title">
+    <form class="dialog-close" method="dialog">
+      <button aria-label="Đóng" type="submit">×</button>
+    </form>
+    <h2 id="wish-editor-title">Điều ước 2027</h2>
+    <form id="wish-form">
+      <div class="wish-fields">
+        <label>Gửi đến <input id="recipient" maxlength="42" placeholder="Tên người nhận (tùy chọn)"></label>
+        <label>Phong cách
+          <select id="wish-tone">
+            <option value="warm">Ấm áp</option>
+            <option value="playful">Vui nhộn</option>
+            <option value="formal">Trang trọng</option>
+          </select>
+        </label>
+      </div>
+      <label for="wish-input">Lời chúc của bạn</label>
+      <textarea id="wish-input" rows="3" maxlength="180" required placeholder="Chúc một năm mới bình an và hạnh phúc…"></textarea>
+      <button class="suggest-wish" id="suggest-wish" type="button">✧ AI viết giúp</button>
+      <p class="wish-status" id="suggestion-status" role="status"></p>
+      <div class="wish-dialog-actions">
+        <button class="launch" type="submit">Gửi lên trời</button>
+        <button class="launch finale" type="button" id="share-wish">Gửi thiệp</button>
+      </div>
+      <p class="wish-status" id="share-status" role="status"></p>
+      <label class="share-link" id="share-link-box" hidden>
+        Liên kết thiệp <input id="share-link" type="url" readonly>
+      </label>
+      <div class="wish-suggestions" id="wish-suggestions" aria-label="Gợi ý lời chúc"></div>
+    </form>
+  </dialog>
+
+  <dialog class="wish-dialog" id="incoming-card" aria-labelledby="incoming-title">
+    <form class="dialog-close" method="dialog">
+      <button aria-label="Đóng" type="submit">×</button>
+    </form>
+    <h2 id="incoming-title">Bạn có một lời chúc 2027</h2>
+    <p id="incoming-to"></p>
+    <button class="launch" id="open-card" type="button">Mở lời chúc</button>
+  </dialog>
+</body>
+</html>

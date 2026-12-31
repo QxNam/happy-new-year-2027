@@ -1,0 +1,6 @@
+{
+  "name": "Chúc Mừng Năm Mới 2027",
+  "description": "Thắp sáng bầu trời bằng pháo hoa rực rỡ, nhạc nền xuân vui tươi và gửi những lời chúc năm mới 2027 cá nhân hóa đến người thân yêu.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

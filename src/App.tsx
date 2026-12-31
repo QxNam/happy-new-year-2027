@@ -1,0 +1,536 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Flame, PenLine, Shuffle, Sparkles, Users } from "lucide-react";
+import { FireworksCanvas, SkyInteractionLayer } from "./components/FireworksCanvas";
+import { FooterControls } from "./components/FooterControls";
+import { HeaderBar } from "./components/HeaderBar";
+import { IncomingCardDialog } from "./components/IncomingCardDialog";
+import { CountdownPartyView } from "./components/party/CountdownPartyView";
+import type { PartyJoinProfile } from "./components/party/PartyJoinCard";
+import { PartyModePickerModal } from "./components/PartyModePickerModal";
+import { TrafficView } from "./components/traffic/TrafficView";
+import { WishComposerDialog } from "./components/WishComposerDialog";
+import { WishRevealCard } from "./components/WishRevealCard";
+import { DEFAULT_ROOM_ID, sanitizeRoomId } from "./shared/partyTypes";
+import { formatCountdownLabel, getCountdownParts } from "./utils/countdown";
+import type { FireworksEngine, PaceMode } from "./utils/fireworksEngine";
+import { FestiveAudioEngine, type MusicTrack } from "./utils/musicEngine";
+import { loadPlayerSession, savePlayerSession, type PlayerSession } from "./utils/playerSession";
+import {
+  isValidScene,
+  MAX_RECIPIENT_LENGTH,
+  pickRandomWish,
+  readSharedWish,
+  TONE_OPTIONS,
+  type SceneId,
+  type WishCardData,
+  type WishTone,
+} from "./utils/wishes";
+
+const SCENE_STORAGE_KEY = "phao-hoa-2027-scene";
+const PLAZA_UNLOCKED_STORAGE_KEY = "phao-hoa-2027-plaza-unlocked";
+
+function loadInitialScene(): SceneId {
+  try {
+    const saved = window.localStorage.getItem(SCENE_STORAGE_KEY);
+    return isValidScene(saved) ? saved : "saigon";
+  } catch {
+    return "saigon";
+  }
+}
+
+function loadPlazaUnlocked(): boolean {
+  try {
+    return window.localStorage.getItem(PLAZA_UNLOCKED_STORAGE_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+export default function App() {
+  const engineRef = useRef<FireworksEngine | null>(null);
+  const audioRef = useRef<FestiveAudioEngine | null>(null);
+
+  const [scene, setScene] = useState<SceneId>(loadInitialScene);
+  const [autoplay, setAutoplay] = useState<boolean>(() => {
+    if (typeof window === "undefined") return true;
+    return !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  });
+  const [pace, setPace] = useState<PaceMode>("party");
+  const [finaleActive, setFinaleActive] = useState(false);
+
+  const [musicPlaying, setMusicPlaying] = useState(false);
+  const [musicTrack, setMusicTrack] = useState<MusicTrack>("festive");
+  const [musicError, setMusicError] = useState("");
+
+  const [recipient, setRecipient] = useState("");
+  const [tone, setTone] = useState<WishTone>("warm");
+  const [activeWish, setActiveWish] = useState<WishCardData | null>(null);
+  const [composerOpen, setComposerOpen] = useState(false);
+  const [incomingWish, setIncomingWish] = useState<WishCardData | null>(null);
+  const [plazaUnlocked, setPlazaUnlocked] = useState<boolean>(loadPlazaUnlocked);
+  const [promptPlazaPassword, setPromptPlazaPassword] = useState<boolean>(() => {
+    if (typeof window === "undefined") return false;
+    const params = new URLSearchParams(window.location.search);
+    return params.get("party") === "1" && !loadPlazaUnlocked();
+  });
+  const [appMode, setAppMode] = useState<"home" | "plaza" | "traffic">(() => {
+    if (typeof window === "undefined") return "home";
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("traffic") === "1") return "traffic";
+    if (params.get("autostart") === "1") return "plaza";
+    if (params.get("party") === "1" && loadPlazaUnlocked()) return "plaza";
+    return "home";
+  });
+  const [modePickerOpen, setModePickerOpen] = useState<boolean>(() => {
+    if (typeof window === "undefined") return false;
+    const params = new URLSearchParams(window.location.search);
+    return params.get("party") === "1" && !loadPlazaUnlocked();
+  });
+  const [partyJoined, setPartyJoined] = useState(false);
+  const [trafficJoined, setTrafficJoined] = useState(false);
+  const [autoJoinProfile, setAutoJoinProfile] = useState<
+    (PartyJoinProfile & { initialFireworks?: number }) | null
+  >(null);
+  const [partyRoomId, setPartyRoomId] = useState<string>(() => {
+    if (typeof window === "undefined") return DEFAULT_ROOM_ID;
+    const params = new URLSearchParams(window.location.search);
+    return sanitizeRoomId(params.get("room") ?? DEFAULT_ROOM_ID);
+  });
+  const [playerSession, setPlayerSession] = useState<PlayerSession>(() =>
+    loadPlayerSession("", DEFAULT_ROOM_ID)
+  );
+  const [countdownText, setCountdownText] = useState(() =>
+    formatCountdownLabel(getCountdownParts(Date.now()))
+  );
+
+  // Initialize audio engine once
+  useEffect(() => {
+    const audio = new FestiveAudioEngine();
+    audioRef.current = audio;
+    return () => {
+      audio.dispose();
+      audioRef.current = null;
+    };
+  }, []);
+
+  // Update New Year 2027 countdown every second
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      setCountdownText(formatCountdownLabel(getCountdownParts(Date.now())));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  // Listen for shared wish hash URLs
+  useEffect(() => {
+    const checkHash = () => {
+      const parsed = readSharedWish(window.location.hash);
+      setIncomingWish(parsed);
+    };
+    checkHash();
+    window.addEventListener("hashchange", checkHash);
+    return () => window.removeEventListener("hashchange", checkHash);
+  }, []);
+
+  const handleSceneChange = useCallback((nextScene: SceneId) => {
+    setScene(nextScene);
+    try {
+      window.localStorage.setItem(SCENE_STORAGE_KEY, nextScene);
+    } catch {
+      // Scene still updates in memory if storage is blocked.
+    }
+  }, []);
+
+  const unlockPlaza = useCallback(() => {
+    setPlazaUnlocked(true);
+    try {
+      window.localStorage.setItem(PLAZA_UNLOCKED_STORAGE_KEY, "1");
+    } catch {
+      // Still unlocked for the active session.
+    }
+  }, []);
+
+  const handleBurstSound = useCallback((scale: number) => {
+    audioRef.current?.playFireworkBurst(scale);
+  }, []);
+
+  const handleHornSound = useCallback((freq: number, isCar: boolean) => {
+    audioRef.current?.playHorn(freq, isCar);
+  }, []);
+
+  const handlePickupSound = useCallback(() => {
+    audioRef.current?.playPickupChime();
+  }, []);
+
+  const handleCheerSound = useCallback(() => {
+    audioRef.current?.playCheer();
+  }, []);
+
+  const handleSessionUpdate = useCallback((patch: Partial<PlayerSession>) => {
+    setPlayerSession((prev) => {
+      const next = savePlayerSession({ ...prev, ...patch });
+      if (patch.soundEnabled !== undefined) {
+        audioRef.current?.setSfxEnabled(patch.soundEnabled);
+      }
+      return next;
+    });
+  }, []);
+
+  const handleMusicToggle = useCallback(async () => {
+    const audio = audioRef.current;
+    if (!audio) return;
+    setMusicError("");
+    if (audio.isPlaying()) {
+      audio.stop();
+      setMusicPlaying(false);
+      return;
+    }
+    const ok = await audio.start();
+    if (!ok) {
+      setMusicError("Trình duyệt không hỗ trợ phát âm thanh.");
+      setMusicPlaying(false);
+      return;
+    }
+    setMusicPlaying(true);
+  }, []);
+
+  const handleTrackChange = useCallback((nextTrack: MusicTrack) => {
+    setMusicTrack(nextTrack);
+    audioRef.current?.setTrack(nextTrack);
+  }, []);
+
+  const handleLaunchWishCard = useCallback((wish: WishCardData) => {
+    setActiveWish(wish);
+    setComposerOpen(false);
+    setIncomingWish(null);
+    engineRef.current?.launchWishShow(wish.tone);
+  }, []);
+
+  const handleQuickRandomWish = useCallback(
+    (event: React.FormEvent<HTMLFormElement>) => {
+      event.preventDefault();
+      const message = pickRandomWish(tone, activeWish?.message);
+      handleLaunchWishCard({
+        message,
+        to: recipient.trim(),
+        tone,
+        scene,
+      });
+    },
+    [tone, activeWish?.message, recipient, scene, handleLaunchWishCard]
+  );
+
+  const handleShuffleActiveWish = useCallback(() => {
+    if (!activeWish) return;
+    const nextMessage = pickRandomWish(activeWish.tone, activeWish.message);
+    const nextWish: WishCardData = { ...activeWish, message: nextMessage };
+    setActiveWish(nextWish);
+    engineRef.current?.launchWishShow(nextWish.tone);
+  }, [activeWish]);
+
+  const handleOpenIncoming = useCallback(() => {
+    if (!incomingWish) return;
+    handleSceneChange(incomingWish.scene);
+    setRecipient(incomingWish.to);
+    setTone(incomingWish.tone);
+    handleLaunchWishCard(incomingWish);
+  }, [incomingWish, handleSceneChange, handleLaunchWishCard]);
+
+  const handleDismissIncoming = useCallback(() => {
+    setIncomingWish(null);
+    if (window.location.hash) {
+      window.history.replaceState(null, "", window.location.pathname + window.location.search);
+    }
+  }, []);
+
+  const handleToggleFinale = useCallback(() => {
+    engineRef.current?.toggleFinale();
+  }, []);
+
+  const activeScene: SceneId = appMode === "plaza" || appMode === "traffic" ? "hanoi" : scene;
+  const inPartyPlaza = appMode === "plaza" && partyJoined;
+  const inTrafficRoad = appMode === "traffic" && trafficJoined;
+
+  const clearModeQueryParams = useCallback(() => {
+    const url = new URL(window.location.href);
+    url.searchParams.delete("party");
+    url.searchParams.delete("traffic");
+    url.searchParams.delete("autostart");
+    window.history.replaceState(null, "", url.pathname + url.search + url.hash);
+  }, []);
+
+  return (
+    <div
+      data-celebration-root
+      data-scene={activeScene}
+      data-finale={finaleActive ? "true" : "false"}
+      className="relative isolate grid min-h-[100dvh] grid-rows-[auto_1fr_auto] overflow-hidden bg-night text-ivory"
+    >
+      {/* Cross-fading authentic Saigon & Hanoi (Hồ Gươm) New Year skyline backdrops */}
+      {!inPartyPlaza && !inTrafficRoad && (
+        <div aria-hidden="true" className="scene-saigon pointer-events-none absolute inset-0 -z-20" />
+      )}
+      {!inTrafficRoad && (
+        <div
+          aria-hidden="true"
+          className={`pointer-events-none absolute inset-x-0 top-0 -z-20 transition-opacity duration-500 ${
+            inPartyPlaza ? "scene-hanoi-party" : "scene-hanoi bottom-0"
+          } ${activeScene === "hanoi" ? "opacity-100" : "opacity-0"}`}
+        />
+      )}
+
+      {/* Interactive Fireworks Canvas (unmounted while driving so only 1 full-screen canvas composites) */}
+      {!inTrafficRoad && (
+        <FireworksCanvas
+          engineRef={engineRef}
+          autoplay={autoplay}
+          pace={pace}
+          onFinaleChange={setFinaleActive}
+          onBurstSound={handleBurstSound}
+        />
+      )}
+
+      {appMode === "plaza" ? (
+        <CountdownPartyView
+          engineRef={engineRef}
+          initialRoomId={partyRoomId}
+          initialName={autoJoinProfile?.name || recipient || playerSession.name}
+          autoJoinProfile={autoJoinProfile}
+          onJoinedChange={setPartyJoined}
+          onPlayBurstSound={handleBurstSound}
+          onExit={() => {
+            setPartyJoined(false);
+            setAutoJoinProfile(null);
+            setAppMode("home");
+            clearModeQueryParams();
+          }}
+        />
+      ) : appMode === "traffic" ? (
+        <TrafficView
+          engineRef={engineRef}
+          initialSession={{
+            ...playerSession,
+            name: playerSession.name || recipient,
+            roomId: partyRoomId,
+          }}
+          onSessionUpdate={handleSessionUpdate}
+          onPlayHorn={handleHornSound}
+          onPlayPickup={handlePickupSound}
+          onPlayCheer={handleCheerSound}
+          onPlayBurstSound={handleBurstSound}
+          onJoinedChange={setTrafficJoined}
+          onTransferToPlaza={(payload) => {
+            unlockPlaza();
+            setTrafficJoined(false);
+            setPartyRoomId(payload.roomId);
+            setRecipient(payload.name);
+            setAutoJoinProfile(payload);
+            setAppMode("plaza");
+            const url = new URL(window.location.href);
+            url.searchParams.delete("traffic");
+            url.searchParams.set("party", "1");
+            url.searchParams.set("room", payload.roomId);
+            window.history.replaceState(null, "", url.pathname + url.search + url.hash);
+          }}
+          onExit={() => {
+            setTrafficJoined(false);
+            setAppMode("home");
+            clearModeQueryParams();
+          }}
+        />
+      ) : (
+        <>
+          <HeaderBar scene={scene} onSceneChange={handleSceneChange} />
+
+          <main className="relative z-10 grid place-items-center px-[clamp(16px,4.4vw,72px)] py-6 sm:py-10">
+        <SkyInteractionLayer engineRef={engineRef} />
+
+        {!activeWish ? (
+          <div className="relative z-10 mx-auto flex w-full max-w-[680px] flex-col items-center text-center">
+            <div aria-hidden="true" className="hero-scrim pointer-events-none absolute -inset-x-10 -inset-y-8 -z-10" />
+
+            <p className="mb-3 flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1 text-xs font-medium tracking-[0.14em] text-gold tabular-nums sm:text-[13px]">
+              <span>Tết Dương lịch</span>
+              <span className="text-gold/55" aria-hidden="true">
+                ·
+              </span>
+              <span>{countdownText}</span>
+            </p>
+
+            <h1 className="m-0 font-display text-balance drop-shadow-[0_4px_24px_rgba(16,9,16,0.9)]">
+              <span className="block text-[clamp(1.9rem,4.5vw,3.5rem)] font-medium leading-[1.08] tracking-tight text-ivory">
+                Chúc mừng năm mới
+              </span>
+              <span
+                className={`year-display block pt-1 pb-2 text-[clamp(5.2rem,min(19vw,24vh),11.5rem)] font-bold leading-[0.86] tracking-[-0.055em] ${
+                  finaleActive ? "year-display-finale" : ""
+                }`}
+              >
+                2027
+              </span>
+            </h1>
+
+            <p className="mx-auto mt-3 mb-6 max-w-[52ch] text-balance text-sm leading-relaxed text-[#f5e2d8] drop-shadow-[0_2px_12px_rgba(16,9,16,0.9)] sm:text-base">
+              Chúc bạn và gia đình một năm mới thật{" "}
+              <strong className="font-semibold text-gold">bình&nbsp;an</strong>, dồi dào{" "}
+              <strong className="font-semibold text-gold">sức&nbsp;khỏe</strong> và ngập tràn{" "}
+              <strong className="font-semibold text-gold">hạnh&nbsp;phúc</strong>.
+            </p>
+
+            {/* Recipient Name & Random Wish Form */}
+            <form
+              onSubmit={handleQuickRandomWish}
+              className="w-full max-w-[650px] rounded-2xl border border-gold/35 bg-[#1e111d]/92 p-3 shadow-[0_14px_48px_rgba(10,5,12,0.6)] sm:p-3.5"
+            >
+              <div className="flex flex-col gap-2.5 sm:flex-row sm:items-stretch">
+                <label className="sr-only" htmlFor="hero-recipient">
+                  Tên người nhận lời chúc
+                </label>
+                <input
+                  id="hero-recipient"
+                  type="text"
+                  maxLength={MAX_RECIPIENT_LENGTH}
+                  value={recipient}
+                  onChange={(e) => setRecipient(e.target.value)}
+                  placeholder="Tên người nhận (tùy chọn)…"
+                  className="min-h-[44px] min-w-0 flex-1 rounded-xl border border-gold/30 bg-[#150d17] px-3.5 text-sm text-ivory placeholder:text-muted/65 focus-visible:outline-2 focus-visible:outline-gold"
+                />
+
+                <label className="sr-only" htmlFor="hero-tone">
+                  Phong cách lời chúc
+                </label>
+                <select
+                  id="hero-tone"
+                  value={tone}
+                  onChange={(e) => setTone(e.target.value as WishTone)}
+                  className="min-h-[44px] shrink-0 cursor-pointer rounded-xl border border-gold/30 bg-[#170f19]/90 px-3 text-sm text-gold focus-visible:outline-2 focus-visible:outline-gold"
+                >
+                  {TONE_OPTIONS.map((option) => (
+                    <option key={option.value} value={option.value}>
+                      {option.label}
+                    </option>
+                  ))}
+                </select>
+
+                <button
+                  type="submit"
+                  className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-xl border border-[#ffe3ab] bg-gradient-to-br from-[#ffe5b4] to-[#f4b965] px-5 text-sm font-semibold text-[#2d1720] shadow-[0_6px_24px_rgba(255,173,92,0.28)] transition-transform hover:-translate-y-0.5 active:translate-y-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ivory"
+                >
+                  <Shuffle className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span>Lời chúc ngẫu nhiên</span>
+                </button>
+              </div>
+            </form>
+
+            {/* Primary fireworks & custom card controls */}
+            <div className="mt-4 flex flex-wrap items-center justify-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => engineRef.current?.launchVolley()}
+                className="inline-flex min-h-[44px] items-center gap-2 whitespace-nowrap rounded-full border border-gold/40 bg-plum/90 px-5 text-sm font-medium text-ivory transition-colors hover:border-gold/65 hover:bg-plum-soft cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ivory"
+              >
+                <Sparkles className="h-4 w-4 shrink-0 text-gold" aria-hidden="true" />
+                <span>Bắn pháo hoa</span>
+              </button>
+
+              <button
+                type="button"
+                aria-pressed={finaleActive}
+                onClick={handleToggleFinale}
+                className={`inline-flex min-h-[44px] items-center gap-2 whitespace-nowrap rounded-full border px-5 text-sm font-medium transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ivory ${
+                  finaleActive
+                    ? "border-gold bg-[#562638] text-gold"
+                    : "border-gold/40 bg-plum/90 text-gold hover:border-gold/65 hover:bg-plum-soft"
+                }`}
+              >
+                <Flame className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span>{finaleActive ? "Dừng cao trào" : "Màn cao trào"}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setComposerOpen(true)}
+                className="inline-flex min-h-[44px] items-center gap-2 whitespace-nowrap rounded-full border border-gold/40 bg-plum/90 px-5 text-sm font-medium text-gold transition-colors hover:border-gold/65 hover:bg-plum-soft cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ivory"
+              >
+                <PenLine className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span>Viết &amp; gửi thiệp</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setModePickerOpen(true)}
+                className="inline-flex min-h-[44px] items-center gap-2 whitespace-nowrap rounded-full border border-[#ffe3ab]/70 bg-[#3a1f36]/95 px-5 text-sm font-semibold text-gold transition-colors hover:border-gold hover:bg-[#4b2945] cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ivory"
+              >
+                <Users className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span>Countdown Party</span>
+              </button>
+            </div>
+          </div>
+        ) : (
+          <WishRevealCard
+            wish={activeWish}
+            onShuffle={handleShuffleActiveWish}
+            onReplayFireworks={() => engineRef.current?.launchWishShow(activeWish.tone)}
+            onClose={() => setActiveWish(null)}
+          />
+        )}
+          </main>
+
+          <FooterControls
+            autoplay={autoplay}
+            pace={pace}
+            musicPlaying={musicPlaying}
+            musicTrack={musicTrack}
+            musicError={musicError}
+            onAutoplayChange={setAutoplay}
+            onPaceChange={setPace}
+            onMusicToggle={handleMusicToggle}
+            onTrackChange={handleTrackChange}
+          />
+        </>
+      )}
+
+      <PartyModePickerModal
+        open={modePickerOpen}
+        countdownText={countdownText}
+        plazaUnlocked={plazaUnlocked}
+        initialPromptPassword={promptPlazaPassword}
+        onUnlockAndEnterPlaza={() => {
+          unlockPlaza();
+          setPromptPlazaPassword(false);
+          setModePickerOpen(false);
+          setAutoJoinProfile(null);
+          setPartyRoomId(playerSession.roomId || DEFAULT_ROOM_ID);
+          setAppMode("plaza");
+        }}
+        onSelectTraffic={() => {
+          setPromptPlazaPassword(false);
+          setModePickerOpen(false);
+          setPartyRoomId(playerSession.roomId || DEFAULT_ROOM_ID);
+          setAppMode("traffic");
+        }}
+        onClose={() => {
+          setPromptPlazaPassword(false);
+          setModePickerOpen(false);
+        }}
+      />
+
+      <WishComposerDialog
+        open={composerOpen}
+        scene={scene}
+        initialRecipient={recipient}
+        initialTone={tone}
+        onClose={() => setComposerOpen(false)}
+        onRecipientChange={setRecipient}
+        onToneChange={setTone}
+        onLaunchWish={handleLaunchWishCard}
+      />
+
+      <IncomingCardDialog
+        wish={incomingWish}
+        onOpen={handleOpenIncoming}
+        onDismiss={handleDismissIncoming}
+      />
+    </div>
+  );
+}

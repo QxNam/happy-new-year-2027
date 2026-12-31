@@ -1,0 +1,945 @@
+import { CHAT_BUBBLE_DURATION_MS, getColorMeta } from "../../shared/partyTypes";
+import {
+  ASPHALT_MAX_Y,
+  ASPHALT_MIN_Y,
+  BOTTOM_SIDEWALK_MIN_Y,
+  INTERSECTIONS,
+  ROAD_HEIGHT,
+  ROAD_LENGTH,
+  TRAFFIC_FINISH_X,
+} from "../../shared/trafficTypes";
+import type {
+  LuckyItem,
+  NpcVehicle,
+  TrafficEventState,
+  TrafficPlayer,
+} from "../../shared/trafficTypes";
+
+export interface RenderTrafficPlayer extends TrafficPlayer {
+  renderX: number;
+  renderY: number;
+  moving: boolean;
+}
+
+export interface HornWave {
+  x: number;
+  y: number;
+  label: string;
+  startedAt: number;
+}
+
+export interface TrafficPickupPop {
+  x: number;
+  y: number;
+  label: string;
+  startedAt: number;
+}
+
+export interface TrafficCamera {
+  cameraX: number;
+  scale: number;
+  offsetY: number;
+  viewWidth: number;
+  viewHeight: number;
+}
+
+const SHOP_SIGNS = [
+  { label: "PHỞ", color: "#e8544f", width: 120 },
+  { label: "TRÀ ĐÁ", color: "#38b2ac", width: 108 },
+  { label: "CÀ PHÊ", color: "#d69e2e", width: 128 },
+  { label: "HOA ĐÀO", color: "#ff7ba5", width: 132 },
+  { label: "BÁNH MÌ", color: "#f4b965", width: 124 },
+  { label: "TẾT 2027", color: "#b794f4", width: 136 },
+];
+
+interface GradCache {
+  skyKey: string;
+  skyGrad: CanvasGradient;
+  roadGrad: CanvasGradient;
+  headlightGrad: CanvasGradient;
+}
+const gradCacheMap = new WeakMap<CanvasRenderingContext2D, GradCache>();
+
+export function computeTrafficCamera(
+  canvasWidth: number,
+  canvasHeight: number,
+  focusX: number
+): TrafficCamera {
+  const isCompactMobile = canvasWidth < 540;
+  const targetRoadHeight = isCompactMobile
+    ? Math.min(canvasHeight * 0.56, Math.max(260, canvasHeight - 280))
+    : Math.min(canvasHeight * 0.78, Math.max(260, canvasHeight - 134));
+  const scale = targetRoadHeight / ROAD_HEIGHT;
+  const visibleWorldWidth = canvasWidth / scale;
+  const desired = focusX - visibleWorldWidth * 0.34;
+  const maxCameraX = Math.max(0, ROAD_LENGTH - visibleWorldWidth);
+  const cameraX = Math.min(maxCameraX, Math.max(0, desired));
+  const offsetY = isCompactMobile
+    ? Math.max(176, Math.round((canvasHeight - ROAD_HEIGHT * scale) * 0.52))
+    : Math.max(54, Math.round((canvasHeight - ROAD_HEIGHT * scale) * 0.54));
+  return {
+    cameraX,
+    scale,
+    offsetY,
+    viewWidth: canvasWidth,
+    viewHeight: canvasHeight,
+  };
+}
+
+export function drawTrafficWorld(
+  ctx: CanvasRenderingContext2D,
+  cam: TrafficCamera,
+  options: {
+    nowMs: number;
+    players: RenderTrafficPlayer[];
+    selfId: string | null;
+    npcs: NpcVehicle[];
+    luckyItems: LuckyItem[];
+    redLight: boolean;
+    activeEvent: TrafficEventState | null;
+    hornWaves: HornWave[];
+    pickupPops: TrafficPickupPop[];
+    photoSpots: Array<{ x: number; y: number }>;
+    lowGraphics: boolean;
+    isFinalFiveMin: boolean;
+    isMidnight: boolean;
+  }
+): void {
+  const { nowMs, lowGraphics, isFinalFiveMin, isMidnight } = options;
+
+  // Deep Hanoi night sky behind the street (per-context cached gradients)
+  const skyKey = `${cam.viewHeight}-${isFinalFiveMin ? 1 : 0}-${isMidnight ? 1 : 0}`;
+  let cache = gradCacheMap.get(ctx);
+  if (!cache || cache.skyKey !== skyKey) {
+    const sg = ctx.createLinearGradient(0, 0, 0, cam.viewHeight);
+    sg.addColorStop(0, isMidnight ? "#24112d" : "#110917");
+    sg.addColorStop(0.32, isFinalFiveMin ? "#2d1633" : "#1f1024");
+    sg.addColorStop(1, "#120914");
+
+    const rg = ctx.createLinearGradient(0, ASPHALT_MIN_Y, 0, ASPHALT_MAX_Y);
+    rg.addColorStop(0, "#1c1723");
+    rg.addColorStop(0.5, "#241e2c");
+    rg.addColorStop(1, "#19131f");
+
+    const hg = ctx.createLinearGradient(0, 0, 44, 0);
+    hg.addColorStop(0, "rgba(255, 240, 185, 0.34)");
+    hg.addColorStop(0.6, "rgba(255, 232, 165, 0.10)");
+    hg.addColorStop(1, "rgba(255, 232, 165, 0)");
+
+    cache = { skyKey, skyGrad: sg, roadGrad: rg, headlightGrad: hg };
+    gradCacheMap.set(ctx, cache);
+  }
+  const cachedHeadlightGrad = cache.headlightGrad;
+  const cachedRoadGrad = cache.roadGrad;
+  ctx.fillStyle = cache.skyGrad;
+  ctx.fillRect(0, 0, cam.viewWidth, cam.viewHeight);
+
+  // Distant Hanoi skyline silhouette behind shopfronts
+  const skylineBottom = cam.offsetY + 6;
+  ctx.fillStyle = "#190d1f";
+  for (let i = 0; i < 26; i += 1) {
+    const bx = (((i * 86 - cam.cameraX * 0.12) % (cam.viewWidth + 120)) + (cam.viewWidth + 120)) % (cam.viewWidth + 120) - 60;
+    const bh = 28 + ((i * 37) % 44);
+    const bw = 46 + ((i * 19) % 30);
+    ctx.fillRect(bx, skylineBottom - bh, bw, bh + 12);
+    if (!lowGraphics && i % 2 === 0) {
+      ctx.fillStyle = "rgba(255, 214, 140, 0.24)";
+      ctx.fillRect(bx + 8, skylineBottom - bh + 8, 5, 5);
+      ctx.fillRect(bx + 18, skylineBottom - bh + 8, 5, 5);
+      if (bh > 42) {
+        ctx.fillRect(bx + 8, skylineBottom - bh + 20, 5, 5);
+        ctx.fillRect(bx + 28, skylineBottom - bh + 20, 5, 5);
+      }
+      ctx.fillStyle = "#190d1f";
+    }
+  }
+
+  // Subtle distant golden glow & fireworks toward Quảng trường giao thừa
+  if (!lowGraphics) {
+    const horizonGlow = ctx.createRadialGradient(
+      cam.viewWidth * 0.88,
+      Math.max(40, cam.offsetY - 12),
+      20,
+      cam.viewWidth * 0.88,
+      Math.max(40, cam.offsetY - 12),
+      cam.viewWidth * 0.42
+    );
+    horizonGlow.addColorStop(
+      0,
+      isMidnight ? "rgba(255, 214, 130, 0.34)" : "rgba(255, 194, 110, 0.18)"
+    );
+    horizonGlow.addColorStop(1, "rgba(255, 194, 110, 0)");
+    ctx.fillStyle = horizonGlow;
+    ctx.fillRect(0, 0, cam.viewWidth, cam.offsetY + 60);
+
+    // Lightweight festive fireworks in the Hanoi sky above the shopfronts
+    const burstCount = isMidnight ? 5 : isFinalFiveMin ? 3 : 2;
+    const burstColors = ["#ffd18b", "#ff81ad", "#cba6ff", "#9fe5ff", "#fff0c9"];
+    for (let b = 0; b < burstCount; b += 1) {
+      const cycle = ((nowMs * 0.00055 + b * 0.37) % 1);
+      if (cycle > 0.78) continue;
+      const cx = cam.viewWidth * (0.2 + ((b * 0.23 + 0.55) % 0.72));
+      const cy = Math.max(28, cam.offsetY * (0.35 + (b % 3) * 0.18));
+      const maxR = (isMidnight ? 68 : 42) + (b % 2) * 14;
+      const r = 8 + cycle * maxR;
+      const rays = isMidnight ? 14 : 10;
+      ctx.save();
+      ctx.globalAlpha = (1 - cycle / 0.78) * (isMidnight ? 0.9 : 0.62);
+      ctx.strokeStyle = burstColors[b % burstColors.length];
+      ctx.lineWidth = 2;
+      for (let k = 0; k < rays; k += 1) {
+        const a = (k * Math.PI * 2) / rays + b * 0.3;
+        ctx.beginPath();
+        ctx.moveTo(cx + Math.cos(a) * r * 0.45, cy + Math.sin(a) * r * 0.45);
+        ctx.lineTo(cx + Math.cos(a) * r, cy + Math.sin(a) * r);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    // Subtle twinkling skyline dots above the boulevard
+    ctx.fillStyle = "rgba(255, 232, 180, 0.45)";
+    for (let i = 0; i < 18; i += 1) {
+      const bx =
+        (((i * 97 - cam.cameraX * 0.15) % (cam.viewWidth + 80)) + (cam.viewWidth + 80)) %
+          (cam.viewWidth + 80) -
+        40;
+      const by = Math.max(18, cam.offsetY - 18 - (i % 5) * 14);
+      const blink = 0.4 + 0.6 * Math.abs(Math.sin(nowMs * 0.002 + i));
+      ctx.globalAlpha = blink * 0.7;
+      ctx.fillRect(bx, by, 3, 3);
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  // Transform into scrolling Hanoi avenue world coordinates
+  ctx.save();
+  ctx.translate(-cam.cameraX * cam.scale, cam.offsetY);
+  ctx.scale(cam.scale, cam.scale);
+
+  const visibleLeft = cam.cameraX - 180;
+  const visibleRight = cam.cameraX + cam.viewWidth / cam.scale + 180;
+
+  // 1. Upper sidewalk + Hanoi shopfronts
+  const pedBoost = options.activeEvent?.kind === "pedestrian_lane";
+  ctx.fillStyle = pedBoost ? "#322638" : "#271929";
+  ctx.fillRect(0, 0, ROAD_LENGTH, ASPHALT_MIN_Y);
+
+  // Sidewalk highlight when pedestrian lane event is active
+  if (pedBoost) {
+    ctx.fillStyle = "rgba(110, 231, 183, 0.18)";
+    ctx.fillRect(0, 46, ROAD_LENGTH, 54);
+    ctx.fillRect(0, ASPHALT_MAX_Y + 6, ROAD_LENGTH, 62);
+  }
+
+  // Glowing Hanoi Old Quarter shopfronts along top edge
+  let shopX = 20;
+  let shopIdx = 0;
+  while (shopX < ROAD_LENGTH - 80) {
+    const sign = SHOP_SIGNS[shopIdx % SHOP_SIGNS.length];
+    if (shopX + sign.width >= visibleLeft && shopX <= visibleRight) {
+      const fw = sign.width - 8;
+      // Facade & stepped roof cornice
+      ctx.fillStyle = shopIdx % 2 === 0 ? "#281626" : "#301a2d";
+      ctx.fillRect(shopX, -4, fw, 48);
+      ctx.fillStyle = "#4c2f44";
+      ctx.fillRect(shopX - 2, -6, fw + 4, 4);
+      // Warm glowing shop window with mullions
+      ctx.fillStyle = "rgba(255, 206, 128, 0.32)";
+      ctx.fillRect(shopX + 10, 24, fw - 20, 17);
+      ctx.fillStyle = "#2b1626";
+      ctx.fillRect(shopX + fw / 2 - 1, 24, 2, 17);
+      ctx.fillRect(shopX + 10, 32, fw - 20, 1.5);
+      // Striped festive awning beneath signboard
+      const stripes = 4;
+      const stripeW = (fw - 16) / stripes;
+      for (let s = 0; s < stripes; s += 1) {
+        ctx.fillStyle = s % 2 === 0 ? sign.color : "#ffe8c2";
+        ctx.fillRect(shopX + 8 + s * stripeW, 20, stripeW, 5);
+      }
+      // Signboard
+      ctx.fillStyle = sign.color;
+      ctx.beginPath();
+      ctx.roundRect(shopX + 10, 2, fw - 20, 16, 4);
+      ctx.fill();
+      ctx.fillStyle = "#1d1016";
+      ctx.font = "700 9.5px 'Be Vietnam Pro', system-ui, sans-serif";
+      ctx.textAlign = "center";
+      ctx.fillText(sign.label, shopX + fw / 2, 13.5);
+    }
+    shopX += sign.width;
+    shopIdx += 1;
+  }
+
+  // 2. Curb + Main 4-lane asphalt roadway
+  ctx.fillStyle = "#5a3d4e";
+  ctx.fillRect(0, ASPHALT_MIN_Y - 5, ROAD_LENGTH, 5);
+  ctx.fillRect(0, ASPHALT_MAX_Y, ROAD_LENGTH, 5);
+
+  ctx.fillStyle = cachedRoadGrad;
+  ctx.fillRect(0, ASPHALT_MIN_Y, ROAD_LENGTH, ASPHALT_MAX_Y - ASPHALT_MIN_Y);
+
+  // Fast clipped dashed lane lines using fillRect (avoids setLineDash churn)
+  const dashStart = Math.max(0, Math.floor(visibleLeft / 48) * 48);
+  const dashEnd = Math.min(ROAD_LENGTH, visibleRight);
+  ctx.fillStyle = "rgba(255, 240, 205, 0.24)";
+  for (let dx = dashStart; dx < dashEnd; dx += 48) {
+    ctx.fillRect(dx, 159, 24, 2);
+    ctx.fillRect(dx, 275, 24, 2);
+  }
+  // Golden center dashed divider
+  ctx.fillStyle = "rgba(244, 185, 101, 0.56)";
+  for (let dx = Math.max(0, Math.floor(visibleLeft / 52) * 52); dx < dashEnd; dx += 52) {
+    ctx.fillRect(dx, 216, 30, 3);
+  }
+
+  // Road distance markers neatly painted in upper middle lane (clear of center divider)
+  ctx.fillStyle = "rgba(255, 224, 168, 0.34)";
+  ctx.font = "700 14px 'Be Vietnam Pro', system-ui, sans-serif";
+  ctx.textAlign = "center";
+  for (const distX of [400, 900, 1400, 1750]) {
+    if (distX < visibleLeft || distX > visibleRight) continue;
+    const rem = Math.max(0, Math.round(TRAFFIC_FINISH_X - distX));
+    ctx.fillText(`→ CÒN ${rem}m`, distX, 193);
+  }
+
+  // 3. Lower sidewalk + Hanoi lakeside trees & lanterns
+  ctx.fillStyle = pedBoost ? "#322638" : "#221524";
+  ctx.fillRect(0, ASPHALT_MAX_Y + 5, ROAD_LENGTH, ROAD_HEIGHT - (ASPHALT_MAX_Y + 5));
+  // Warm stone lakeside edge strip at bottom
+  ctx.fillStyle = "#3c2838";
+  ctx.fillRect(0, ROAD_HEIGHT - 8, ROAD_LENGTH, 8);
+
+  // Decorative sidewalk paving lines
+  ctx.fillStyle = "rgba(255, 218, 154, 0.08)";
+  for (let px = Math.max(0, Math.floor(visibleLeft / 64) * 64); px < Math.min(ROAD_LENGTH, visibleRight); px += 64) {
+    ctx.fillRect(px, 46, 1, ASPHALT_MIN_Y - 51);
+    ctx.fillRect(px, BOTTOM_SIDEWALK_MIN_Y, 1, ROAD_HEIGHT - BOTTOM_SIDEWALK_MIN_Y - 8);
+  }
+
+  // Overhead sagging festive wire connecting lanterns along upper sidewalk
+  ctx.strokeStyle = "rgba(255, 214, 140, 0.28)";
+  ctx.lineWidth = 1.2;
+  ctx.beginPath();
+  for (let lx = 80; lx < ROAD_LENGTH - 140; lx += 140) {
+    if (lx + 140 < visibleLeft || lx > visibleRight) continue;
+    ctx.moveTo(lx, 44);
+    ctx.quadraticCurveTo(lx + 70, 56, lx + 140, 44);
+  }
+  ctx.stroke();
+
+  // Hanging festive lanterns + lush lakeside trees with fairy lights
+  for (let lx = 80; lx < ROAD_LENGTH - 60; lx += 140) {
+    if (lx < visibleLeft || lx > visibleRight) continue;
+    const sway = Math.sin(nowMs * 0.002 + lx * 0.02) * 1.8;
+    if (!lowGraphics) {
+      ctx.fillStyle = isFinalFiveMin || isMidnight ? "rgba(255, 194, 110, 0.22)" : "rgba(255, 206, 130, 0.13)";
+      ctx.beginPath();
+      ctx.arc(lx + sway, 52, 20, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    // Lantern string & golden cap
+    ctx.fillStyle = "#ffe3ab";
+    ctx.fillRect(lx - 0.8 + sway * 0.4, 42, 1.6, 5);
+    ctx.fillRect(lx - 3 + sway, 46, 6, 2);
+    // Lantern body
+    ctx.fillStyle = (lx / 140) % 2 === 0 ? "#e8544f" : "#f6b756";
+    ctx.beginPath();
+    ctx.ellipse(lx + sway, 53, 5.5, 6.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+    // Red tassel
+    ctx.fillStyle = "#ffda9a";
+    ctx.fillRect(lx - 0.8 + sway, 59, 1.6, 5);
+
+    // Layered lakeside tree on lower edge
+    ctx.fillStyle = "rgba(10, 4, 14, 0.45)";
+    ctx.beginPath();
+    ctx.ellipse(lx + 3, 426, 24, 10, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "#143026";
+    ctx.beginPath();
+    ctx.arc(lx - 11, 415, 13, 0, Math.PI * 2);
+    ctx.arc(lx + 11, 415, 13, 0, Math.PI * 2);
+    ctx.arc(lx, 408, 16, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "#1f4537";
+    ctx.beginPath();
+    ctx.arc(lx - 3, 406, 11, 0, Math.PI * 2);
+    ctx.fill();
+    // Warm fairy lights
+    ctx.fillStyle = "#ffd98a";
+    ctx.fillRect(lx - 9, 410, 2.5, 2.5);
+    ctx.fillRect(lx + 2, 404, 2.5, 2.5);
+    ctx.fillRect(lx + 8, 414, 2.5, 2.5);
+  }
+
+  // 4. Intersections, zebra crossings, traffic lights & countdown signs
+  for (const ix of INTERSECTIONS) {
+    if (ix < visibleLeft - 100 || ix > visibleRight + 100) continue;
+
+    // Zebra crossing stripes
+    ctx.fillStyle = "rgba(255, 245, 232, 0.5)";
+    for (let sy = ASPHALT_MIN_Y + 8; sy < ASPHALT_MAX_Y - 12; sy += 22) {
+      ctx.fillRect(ix - 18, sy, 36, 11);
+    }
+
+    // Traffic light housing on top curb
+    const isRed = options.redLight;
+    ctx.fillStyle = "#140e18";
+    ctx.fillRect(ix - 10, 56, 20, 42);
+    ctx.strokeStyle = "#ffd18b";
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(ix - 10, 56, 20, 42);
+
+    ctx.fillStyle = isRed ? "#ff4d5a" : "#441e25";
+    ctx.beginPath();
+    ctx.arc(ix, 68, 6, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = !isRed ? "#4ade80" : "#1b3b29";
+    ctx.beginPath();
+    ctx.arc(ix, 86, 6, 0, Math.PI * 2);
+    ctx.fill();
+
+    if (!lowGraphics) {
+      ctx.fillStyle = isRed ? "rgba(255, 77, 90, 0.25)" : "rgba(74, 222, 128, 0.22)";
+      ctx.beginPath();
+      ctx.arc(ix, isRed ? 68 : 86, 18, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Funny 60s badge during red_light_60s event
+    if (isRed && options.activeEvent?.kind === "red_light_60s") {
+      ctx.fillStyle = "#ff4d5a";
+      ctx.beginPath();
+      ctx.roundRect(ix - 18, 30, 36, 20, 6);
+      ctx.fill();
+      ctx.fillStyle = "#fff";
+      ctx.font = "700 11px 'Be Vietnam Pro', system-ui, sans-serif";
+      ctx.textAlign = "center";
+      ctx.fillText("60s", ix, 44);
+    }
+  }
+
+  // 5. Grand Finish Arch at Quảng trường giao thừa
+  if (TRAFFIC_FINISH_X >= visibleLeft - 120) {
+    // Festive finish carpet
+    const carpetGrad = ctx.createLinearGradient(TRAFFIC_FINISH_X - 18, 0, ROAD_LENGTH, 0);
+    carpetGrad.addColorStop(0, "rgba(244, 185, 101, 0.22)");
+    carpetGrad.addColorStop(1, "rgba(255, 123, 165, 0.45)");
+    ctx.fillStyle = carpetGrad;
+    ctx.fillRect(TRAFFIC_FINISH_X - 18, ASPHALT_MIN_Y - 12, ROAD_LENGTH - (TRAFFIC_FINISH_X - 18), ASPHALT_MAX_Y - ASPHALT_MIN_Y + 24);
+
+    // Checkered finish strip
+    for (let cy = ASPHALT_MIN_Y; cy < ASPHALT_MAX_Y; cy += 16) {
+      ctx.fillStyle = (cy / 16) % 2 === 0 ? "#fff3e5" : "#2b1620";
+      ctx.fillRect(TRAFFIC_FINISH_X, cy, 8, 16);
+      ctx.fillStyle = (cy / 16) % 2 === 0 ? "#2b1620" : "#f4b965";
+      ctx.fillRect(TRAFFIC_FINISH_X + 8, cy, 8, 16);
+    }
+
+    // Golden Arch pillars & banner
+    ctx.fillStyle = "#f4b965";
+    ctx.fillRect(TRAFFIC_FINISH_X - 4, 30, 14, ASPHALT_MAX_Y + 20);
+    ctx.fillStyle = "#3a1b2e";
+    ctx.strokeStyle = "#ffe3ab";
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.roundRect(TRAFFIC_FINISH_X - 96, 8, 174, 34, 10);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = "#ffe3ab";
+    ctx.font = "700 11.5px 'Be Vietnam Pro', system-ui, sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillText("QUẢNG TRƯỜNG 2027 →", TRAFFIC_FINISH_X - 9, 29);
+  }
+
+  // 6. Lucky collectible items
+  for (const item of options.luckyItems) {
+    if (item.x < visibleLeft || item.x > visibleRight) continue;
+    drawLuckyItem(ctx, item, nowMs, lowGraphics);
+  }
+
+  // 7. Depth-sorted NPCs, selfie pedestrians, and players
+  type DrawEntry = { y: number; draw: () => void };
+  const entries: DrawEntry[] = [];
+
+  for (const npc of options.npcs) {
+    if (npc.x < visibleLeft || npc.x > visibleRight) continue;
+    entries.push({
+      y: npc.y,
+      draw: () => drawNpcVehicle(ctx, npc, nowMs, lowGraphics, cachedHeadlightGrad),
+    });
+  }
+
+  for (const spot of options.photoSpots) {
+    if (spot.x < visibleLeft || spot.x > visibleRight) continue;
+    entries.push({
+      y: spot.y,
+      draw: () => drawPhotoNpc(ctx, spot.x, spot.y, nowMs),
+    });
+  }
+
+  for (const p of options.players) {
+    entries.push({
+      y: p.renderY,
+      draw: () => drawPlayerVehicle(ctx, p, p.id === options.selfId, nowMs, lowGraphics, cachedHeadlightGrad),
+    });
+  }
+
+  entries.sort((a, b) => a.y - b.y);
+  for (const e of entries) e.draw();
+
+  // 8. Horn soundwave rings
+  for (const wave of options.hornWaves) {
+    const age = (nowMs - wave.startedAt) / 700;
+    if (age < 0 || age >= 1) continue;
+    ctx.save();
+    ctx.globalAlpha = 1 - age;
+    ctx.strokeStyle = "#ffda9a";
+    ctx.lineWidth = 2.4 * (1 - age * 0.5);
+    ctx.beginPath();
+    ctx.arc(wave.x, wave.y, 18 + age * 44, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.fillStyle = "#ffe9ad";
+    ctx.font = "700 11px 'Be Vietnam Pro', system-ui, sans-serif";
+    ctx.textAlign = "center";
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = "rgba(25, 13, 25, 0.85)";
+    ctx.strokeText(wave.label, wave.x + 30, wave.y - 16 - age * 14);
+    ctx.fillText(wave.label, wave.x + 30, wave.y - 16 - age * 14);
+    ctx.restore();
+  }
+
+  // 9. Lucky item pickup popups
+  for (const pop of options.pickupPops) {
+    const age = (nowMs - pop.startedAt) / 650;
+    if (age < 0 || age >= 1) continue;
+    ctx.save();
+    ctx.globalAlpha = 1 - age;
+    ctx.fillStyle = "#fff0c9";
+    ctx.font = "700 12.5px 'Be Vietnam Pro', system-ui, sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillText(pop.label, pop.x, pop.y - 22 - age * 26);
+    ctx.restore();
+  }
+
+  ctx.restore();
+}
+
+function drawLuckyItem(
+  ctx: CanvasRenderingContext2D,
+  item: LuckyItem,
+  nowMs: number,
+  lowGraphics: boolean
+): void {
+  const bob = Math.sin(nowMs * 0.005 + item.x * 0.04) * 3.5;
+  ctx.save();
+  ctx.translate(item.x, item.y + bob);
+
+  if (!lowGraphics) {
+    ctx.fillStyle = item.kind === "lixi" ? "rgba(232, 84, 79, 0.28)" : item.kind === "clover" ? "rgba(74, 222, 128, 0.26)" : "rgba(255, 214, 130, 0.3)";
+    ctx.beginPath();
+    ctx.arc(0, 0, 17, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  if (item.kind === "lixi") {
+    ctx.fillStyle = "#e8544f";
+    ctx.beginPath();
+    ctx.roundRect(-8, -10, 16, 20, 3);
+    ctx.fill();
+    ctx.fillStyle = "#ffd18b";
+    ctx.fillRect(-8, -3, 16, 3.5);
+    ctx.beginPath();
+    ctx.arc(0, -1, 3.5, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (item.kind === "clover") {
+    ctx.fillStyle = "#4ade80";
+    ctx.beginPath();
+    ctx.arc(-4, -4, 4.5, 0, Math.PI * 2);
+    ctx.arc(4, -4, 4.5, 0, Math.PI * 2);
+    ctx.arc(-4, 4, 4.5, 0, Math.PI * 2);
+    ctx.arc(4, 4, 4.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "#dcfce7";
+    ctx.beginPath();
+    ctx.arc(0, 0, 2, 0, Math.PI * 2);
+    ctx.fill();
+  } else {
+    ctx.fillStyle = "#d94545";
+    ctx.fillRect(-6, -8, 5, 16);
+    ctx.fillStyle = "#f4b965";
+    ctx.fillRect(1, -10, 5, 18);
+    ctx.fillStyle = "#fff4c9";
+    ctx.beginPath();
+    ctx.arc(3.5, -12, 3, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+function drawNpcVehicle(
+  ctx: CanvasRenderingContext2D,
+  npc: NpcVehicle,
+  nowMs: number,
+  lowGraphics: boolean,
+  headlightGrad: CanvasGradient
+): void {
+  ctx.save();
+  ctx.translate(npc.x, npc.y);
+
+  // Ground shadow
+  ctx.fillStyle = "rgba(8, 3, 12, 0.46)";
+  ctx.beginPath();
+  ctx.ellipse(0, npc.height * 0.45, npc.width * 0.52, npc.height * 0.28, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  if (npc.kind === "bus") {
+    ctx.fillStyle = "#c9383c";
+    ctx.beginPath();
+    ctx.roundRect(-44, -18, 88, 30, 6);
+    ctx.fill();
+    ctx.fillStyle = "#f4b965";
+    ctx.fillRect(-44, 0, 88, 5);
+    ctx.fillStyle = "rgba(210, 240, 255, 0.72)";
+    for (let wx = -36; wx <= 22; wx += 18) {
+      ctx.fillRect(wx, -13, 14, 10);
+    }
+    ctx.fillStyle = "#ffe9ad";
+    ctx.font = "700 8px 'Be Vietnam Pro', system-ui, sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillText("BUÝT 2027", 0, 10);
+  } else if (npc.kind === "car") {
+    ctx.fillStyle = npc.color;
+    ctx.beginPath();
+    ctx.roundRect(-27, -13, 54, 22, 7);
+    ctx.fill();
+    ctx.fillStyle = "rgba(215, 242, 255, 0.72)";
+    ctx.beginPath();
+    ctx.roundRect(-14, -19, 28, 12, 5);
+    ctx.fill();
+    // Headlights
+    ctx.fillStyle = "#fff5c2";
+    ctx.fillRect(24, -8, 4, 5);
+    ctx.fillRect(24, 1, 4, 5);
+    // Taillights
+    ctx.fillStyle = "#ff4d5a";
+    ctx.fillRect(-28, -8, 3, 5);
+    ctx.fillRect(-28, 1, 3, 5);
+  } else {
+    // NPC motorbike
+    ctx.fillStyle = "#2b1c26";
+    ctx.fillRect(-13, -2, 8, 5);
+    ctx.fillRect(6, -2, 8, 5);
+    ctx.fillStyle = npc.color;
+    ctx.beginPath();
+    ctx.roundRect(-11, -8, 22, 10, 4);
+    ctx.fill();
+    ctx.fillStyle = "#fde6cf";
+    ctx.beginPath();
+    ctx.arc(-2, -14, 5.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "#fff5c2";
+    ctx.fillRect(10, -6, 3, 4);
+  }
+
+  // Soft fading headlight glow beam
+  if (!lowGraphics) {
+    ctx.save();
+    ctx.translate(npc.width * 0.45, -2);
+    ctx.fillStyle = headlightGrad;
+    ctx.beginPath();
+    ctx.moveTo(0, -6);
+    ctx.lineTo(42, -16);
+    ctx.lineTo(42, 16);
+    ctx.lineTo(0, 6);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+
+  // Hazard blink if stalled
+  if (npc.stalled && Math.floor(nowMs / 350) % 2 === 0) {
+    ctx.fillStyle = "#fbbf24";
+    ctx.beginPath();
+    ctx.arc(0, -24, 5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "#2b1620";
+    ctx.font = "700 8.5px 'Be Vietnam Pro', system-ui, sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillText("!", 0, -21);
+  }
+
+  ctx.restore();
+}
+
+function drawPhotoNpc(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  nowMs: number
+): void {
+  const flash = Math.sin(nowMs * 0.012 + x) > 0.86;
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.fillStyle = "rgba(8, 3, 12, 0.45)";
+  ctx.beginPath();
+  ctx.ellipse(0, 6, 11, 4, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = "#ff7ba5";
+  ctx.beginPath();
+  ctx.roundRect(-8, -18, 16, 20, 6);
+  ctx.fill();
+  ctx.fillStyle = "#fde6cf";
+  ctx.beginPath();
+  ctx.arc(0, -25, 7.5, 0, Math.PI * 2);
+  ctx.fill();
+  // Selfie phone
+  ctx.fillStyle = "#e2e8f0";
+  ctx.fillRect(10, -28, 5, 8);
+  if (flash) {
+    ctx.fillStyle = "rgba(255, 255, 230, 0.85)";
+    ctx.beginPath();
+    ctx.arc(14, -24, 16, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+function drawPlayerVehicle(
+  ctx: CanvasRenderingContext2D,
+  player: RenderTrafficPlayer,
+  isSelf: boolean,
+  nowMs: number,
+  lowGraphics: boolean,
+  headlightGrad: CanvasGradient
+): void {
+  const meta = getColorMeta(player.color);
+  const bob = player.moving ? Math.sin(nowMs * 0.018 + player.x * 0.04) * 2.2 : 0;
+  const dir = player.facing === "left" ? -1 : 1;
+
+  ctx.save();
+  ctx.translate(player.renderX, player.renderY);
+
+  // Grounded highlight ring directly beneath tires/feet for local player
+  if (isSelf) {
+    ctx.strokeStyle = "rgba(255, 218, 154, 0.92)";
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.ellipse(0, 10, player.vehicle === "car" ? 34 : 22, 8, 0, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+
+  ctx.save();
+  ctx.scale(dir, 1);
+  ctx.translate(0, bob);
+
+  if (player.vehicle === "car") {
+    // Player car soft headlight cone
+    if (!lowGraphics) {
+      ctx.save();
+      ctx.translate(26, -1);
+      ctx.fillStyle = headlightGrad;
+      ctx.beginPath();
+      ctx.moveTo(0, -6);
+      ctx.lineTo(48, -18);
+      ctx.lineTo(48, 18);
+      ctx.lineTo(0, 6);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
+    ctx.fillStyle = meta.hex;
+    ctx.beginPath();
+    ctx.roundRect(-28, -14, 56, 24, 8);
+    ctx.fill();
+    ctx.strokeStyle = meta.trim;
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+    ctx.fillStyle = "rgba(220, 246, 255, 0.85)";
+    ctx.beginPath();
+    ctx.roundRect(-14, -22, 28, 13, 5);
+    ctx.fill();
+    // Wheels
+    ctx.fillStyle = "#191019";
+    ctx.beginPath();
+    ctx.arc(-16, 10, 5.5, 0, Math.PI * 2);
+    ctx.arc(16, 10, 5.5, 0, Math.PI * 2);
+    ctx.fill();
+    // Lights
+    ctx.fillStyle = "#fff8d6";
+    ctx.fillRect(25, -8, 4, 6);
+    ctx.fillStyle = "#ff4d5a";
+    ctx.fillRect(-29, -8, 4, 6);
+  } else if (player.vehicle === "motorbike") {
+    // Soft scooter headlight beam
+    if (!lowGraphics) {
+      ctx.save();
+      ctx.translate(14, -6);
+      ctx.fillStyle = headlightGrad;
+      ctx.beginPath();
+      ctx.moveTo(0, -4);
+      ctx.lineTo(36, -12);
+      ctx.lineTo(36, 12);
+      ctx.lineTo(0, 4);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
+    // Scooter tires + body
+    ctx.fillStyle = "#180f1a";
+    ctx.beginPath();
+    ctx.arc(-12, 7, 5.5, 0, Math.PI * 2);
+    ctx.arc(12, 7, 5.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = meta.hex;
+    ctx.beginPath();
+    ctx.roundRect(-15, -4, 30, 11, 5);
+    ctx.fill();
+    ctx.fillStyle = meta.trim;
+    ctx.fillRect(6, -14, 4, 12);
+    ctx.fillStyle = "#fff8d6";
+    ctx.fillRect(12, -9, 3, 4);
+    // Rider seated naturally on scooter
+    ctx.fillStyle = meta.hex;
+    ctx.beginPath();
+    ctx.roundRect(-9, -20, 16, 16, 6);
+    ctx.fill();
+    drawHeadAndAccessory(ctx, -1, -28, player.accessory);
+  } else if (player.vehicle === "bicycle") {
+    ctx.strokeStyle = meta.hex;
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.arc(-11, 7, 6, 0, Math.PI * 2);
+    ctx.arc(11, 7, 6, 0, Math.PI * 2);
+    ctx.moveTo(-11, 7);
+    ctx.lineTo(0, -2);
+    ctx.lineTo(11, 7);
+    ctx.moveTo(0, -2);
+    ctx.lineTo(7, -12);
+    ctx.stroke();
+    // Rider
+    ctx.fillStyle = meta.hex;
+    ctx.beginPath();
+    ctx.roundRect(-8, -20, 14, 16, 6);
+    ctx.fill();
+    drawHeadAndAccessory(ctx, -1, -27, player.accessory);
+  } else {
+    // Walking avatar
+    const swing = player.moving ? Math.sin(nowMs * 0.018) * 5 : 0;
+    ctx.fillStyle = "#2b1929";
+    ctx.fillRect(-6 + swing * 0.4, 0, 5, 9);
+    ctx.fillRect(1 - swing * 0.4, 0, 5, 9);
+    ctx.fillStyle = meta.hex;
+    ctx.beginPath();
+    ctx.roundRect(-9, -18, 18, 19, 7);
+    ctx.fill();
+    ctx.fillStyle = meta.trim;
+    ctx.fillRect(-1.5, -16, 3, 14);
+    drawHeadAndAccessory(ctx, 0, -26, player.accessory);
+  }
+
+  ctx.restore();
+
+  // Nameplate below player
+  ctx.font = "600 10.5px 'Be Vietnam Pro', system-ui, sans-serif";
+  ctx.textAlign = "center";
+  const label = isSelf ? `${player.name} (bạn)` : player.name;
+  const pillW = ctx.measureText(label).width + 12;
+  ctx.fillStyle = isSelf ? "rgba(255, 218, 154, 0.94)" : "rgba(26, 14, 28, 0.86)";
+  ctx.beginPath();
+  ctx.roundRect(-pillW / 2, 17, pillW, 17, 8);
+  ctx.fill();
+  ctx.fillStyle = isSelf ? "#2b1620" : "#fff3e5";
+  ctx.fillText(label, 0, 29);
+
+  // Floating emoji reaction (shifts right when chat bubble is also showing)
+  const hasChat = Boolean(player.chatText && nowMs - player.chatAt < CHAT_BUBBLE_DURATION_MS);
+  if (player.emojiText && nowMs - player.emojiAt < 2600) {
+    const eAge = (nowMs - player.emojiAt) / 2600;
+    ctx.save();
+    ctx.globalAlpha = 1 - Math.max(0, (eAge - 0.65) / 0.35);
+    ctx.font = "22px system-ui, sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillText(player.emojiText, hasChat ? 26 : 0, -48 - eAge * 18);
+    ctx.restore();
+  }
+
+  // Floating chat bubble
+  if (hasChat && player.chatText) {
+    const remaining = CHAT_BUBBLE_DURATION_MS - (nowMs - player.chatAt);
+    const alpha = Math.min(1, remaining / 600);
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.font = "500 11.5px 'Be Vietnam Pro', system-ui, sans-serif";
+    const maxBubbleW = 190;
+    const text = player.chatText.length > 44 ? `${player.chatText.slice(0, 43)}…` : player.chatText;
+    const measured = Math.min(maxBubbleW, ctx.measureText(text).width + 18);
+    ctx.fillStyle = "rgba(255, 245, 232, 0.96)";
+    ctx.beginPath();
+    ctx.roundRect(-measured / 2, -78, measured, 24, 10);
+    ctx.fill();
+    ctx.fillStyle = "#2b1620";
+    ctx.textAlign = "center";
+    ctx.fillText(text, 0, -62, maxBubbleW - 12);
+    ctx.restore();
+  }
+
+  ctx.restore();
+}
+
+function drawHeadAndAccessory(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  accessory: TrafficPlayer["accessory"]
+): void {
+  ctx.fillStyle = "#fde6cf";
+  ctx.beginPath();
+  ctx.arc(x, y, 8.5, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = "#2b1c26";
+  ctx.beginPath();
+  ctx.arc(x, y - 1.5, 8.6, Math.PI, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = "#261621";
+  ctx.beginPath();
+  ctx.arc(x + 3.2, y + 0.5, 1.3, 0, Math.PI * 2);
+  ctx.fill();
+
+  if (accessory === "non-la") {
+    ctx.fillStyle = "#f2d398";
+    ctx.strokeStyle = "#c99b52";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(x, y - 16);
+    ctx.lineTo(x - 14, y - 5);
+    ctx.lineTo(x + 14, y - 5);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  } else if (accessory === "star-band") {
+    ctx.strokeStyle = "#ffda9a";
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(x - 4, y - 7);
+    ctx.lineTo(x - 7, y - 14);
+    ctx.moveTo(x + 4, y - 7);
+    ctx.lineTo(x + 7, y - 14);
+    ctx.stroke();
+    ctx.fillStyle = "#ffe9ad";
+    ctx.beginPath();
+    ctx.arc(x - 7, y - 14, 2.5, 0, Math.PI * 2);
+    ctx.arc(x + 7, y - 14, 2.5, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (accessory === "lantern") {
+    ctx.fillStyle = "#e8544f";
+    ctx.beginPath();
+    ctx.roundRect(x - 7, y - 14, 14, 8, 4);
+    ctx.fill();
+  } else if (accessory === "scarf") {
+    ctx.fillStyle = "#ffd18b";
+    ctx.fillRect(x - 8, y + 7, 16, 4);
+  }
+}

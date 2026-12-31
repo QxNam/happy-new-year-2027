@@ -1,0 +1,117 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Playfair Display", Georgia, "Times New Roman", serif;
+  --font-sans: "Be Vietnam Pro", system-ui, -apple-system, sans-serif;
+  --color-night: #100910;
+  --color-plum: #21131e;
+  --color-plum-soft: #2c1828;
+  --color-gold: #ffda9a;
+  --color-gold-warm: #f4b965;
+  --color-ivory: #fff3e5;
+  --color-muted: #e4cbbf;
+}
+
+@layer base {
+  html {
+    color-scheme: dark;
+    background-color: #100910;
+    color: #fff3e5;
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  body {
+    margin: 0;
+    overflow-x: hidden;
+    background-color: #100910;
+  }
+}
+
+.year-display {
+  background: linear-gradient(180deg, #fff6df 12%, #ffdc9b 48%, #e7954e 96%);
+  background-clip: text;
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  filter: drop-shadow(0 8px 34px rgba(224, 132, 66, 0.36));
+}
+
+.year-display-finale {
+  filter: drop-shadow(0 6px 42px rgba(255, 185, 95, 0.65));
+}
+
+.scene-saigon {
+  background-image:
+    linear-gradient(180deg, rgba(16, 9, 16, 0.68) 0%, rgba(16, 9, 16, 0.16) 28%, rgba(16, 9, 16, 0.18) 64%, rgba(16, 9, 16, 0.9) 100%),
+    url("/assets/aistudio/dem-giao-thua_5fe9ac6a.jpg");
+  background-position: center bottom;
+  background-size: cover;
+  background-repeat: no-repeat;
+}
+
+.scene-hanoi {
+  background-image:
+    linear-gradient(180deg, rgba(16, 9, 16, 0.68) 0%, rgba(16, 9, 16, 0.16) 28%, rgba(16, 9, 16, 0.18) 64%, rgba(16, 9, 16, 0.9) 100%),
+    url("/assets/aistudio/ho-guom-giao-thua_d50754ad.jpg");
+  background-position: center bottom;
+  background-size: cover;
+  background-repeat: no-repeat;
+}
+
+.scene-hanoi-party {
+  bottom: clamp(185px, 40dvh, 340px);
+  background-image:
+    linear-gradient(180deg, rgba(16, 9, 16, 0.62) 0%, rgba(16, 9, 16, 0.14) 32%, rgba(16, 9, 16, 0.08) 76%, rgba(16, 9, 16, 0.3) 100%),
+    url("/assets/aistudio/ho-guom-giao-thua_d50754ad.jpg");
+  background-position: center bottom;
+  background-size: cover;
+  background-repeat: no-repeat;
+}
+
+@media (max-width: 639px) {
+  .scene-hanoi-party {
+    bottom: clamp(185px, 46dvh, 340px);
+  }
+}
+
+@media (max-aspect-ratio: 4/5) {
+  .scene-saigon {
+    background-position: 19% bottom;
+  }
+  .scene-hanoi,
+  .scene-hanoi-party {
+    background-position: 72% bottom;
+  }
+}
+
+.hero-scrim {
+  background: radial-gradient(ellipse at center, rgba(22, 11, 22, 0.72) 10%, rgba(22, 11, 22, 0.42) 48%, transparent 74%);
+}
+
+@keyframes wish-appear {
+  from {
+    opacity: 0;
+    transform: translateY(14px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.animate-wish-appear {
+  animation: wish-appear 0.5s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+dialog::backdrop {
+  background: rgba(11, 5, 12, 0.84);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-wish-appear {
+    animation: none;
+  }
+  .year-display-finale {
+    filter: drop-shadow(0 8px 34px rgba(224, 132, 66, 0.36));
+  }
+}
