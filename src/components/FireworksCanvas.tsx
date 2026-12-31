@@ -5,6 +5,7 @@ interface FireworksCanvasProps {
   engineRef: React.MutableRefObject<FireworksEngine | null>;
   autoplay: boolean;
   pace: PaceMode;
+  waterReflection?: boolean;
   onFinaleChange: (active: boolean) => void;
   onBurstSound: (scale: number) => void;
 }
@@ -13,6 +14,7 @@ export function FireworksCanvas({
   engineRef,
   autoplay,
   pace,
+  waterReflection = true,
   onFinaleChange,
   onBurstSound,
 }: FireworksCanvasProps) {
@@ -47,6 +49,10 @@ export function FireworksCanvas({
   useEffect(() => {
     engineRef.current?.setPace(pace);
   }, [pace, engineRef]);
+
+  useEffect(() => {
+    engineRef.current?.setWaterReflection(waterReflection);
+  }, [waterReflection, engineRef]);
 
   return (
     <canvas

@@ -10,7 +10,28 @@ export type TrafficEventKind =
   | "photo_npc"
   | "pedestrian_lane"
   | "lucky_drop"
-  | "cheer_wave";
+  | "cheer_wave"
+  | "police_checkpoint";
+
+export type ObstacleKind =
+  | "pothole"
+  | "broken_car"
+  | "police_check"
+  | "flood_puddle"
+  | "construction";
+
+export interface RoadObstacle {
+  id: string;
+  kind: ObstacleKind;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  slowFactor: number;
+  slowDurationMs: number;
+  solid: boolean;
+  color?: string;
+}
 
 export type TitleId =
   | "tan_binh"
@@ -21,7 +42,112 @@ export type TitleId =
   | "den_kip"
   | "xuyen_nam";
 
-export const ROAD_LENGTH = 2000; // 2000m to Quảng trường giao thừa
+export type HeroId = "lu_bo" | "trieu_van" | "quan_vu" | "truong_phi";
+
+export interface HeroCardMeta {
+  id: HeroId;
+  itemKind: `hero_${HeroId}`;
+  name: string;
+  shortLabel: string;
+  mountName: string;
+  weaponName: string;
+  primaryColor: string;
+  accentColor: string;
+  auraColor: string;
+  horseColor: string;
+  horseManeColor: string;
+  hornShout: string;
+  chats: ReadonlyArray<string>;
+}
+
+export const HERO_TRANSFORM_DURATION_MS = 10_000;
+
+export const HERO_CARDS: Record<HeroId, HeroCardMeta> = {
+  lu_bo: {
+    id: "lu_bo",
+    itemKind: "hero_lu_bo",
+    name: "Lữ Bố",
+    shortLabel: "THẺ LỮ BỐ",
+    mountName: "Xích Thố",
+    weaponName: "Phương Thiên Họa Kích",
+    primaryColor: "#dc2626",
+    accentColor: "#fbbf24",
+    auraColor: "#ff5a36",
+    horseColor: "#991b1b",
+    horseManeColor: "#f59e0b",
+    hornShout: "XÍCH THỐ XUNG PHONG!",
+    chats: [
+      "Lữ Bố cưỡi Xích Thố tới đây! Dẹp làn cho ta đi đón giao thừa!",
+      "Nhân trung Lữ Bố, mã trung Xích Thố — kẹt xe tuổi gì?!",
+      "Đèn đỏ 60s hay chốt CSGT? Họa Kích vung lên là thông đường!",
+      "Ai dám chắn đầu Xích Thố đêm 30 này?! Phi thẳng ra Hồ Gươm!",
+    ],
+  },
+  trieu_van: {
+    id: "trieu_van",
+    itemKind: "hero_trieu_van",
+    name: "Triệu Vân",
+    shortLabel: "THẺ TRIỆU VÂN",
+    mountName: "Bạch Long Mã",
+    weaponName: "Long Đảm Ngân Thương",
+    primaryColor: "#e2e8f0",
+    accentColor: "#38bdf8",
+    auraColor: "#38bdf8",
+    horseColor: "#f8fafc",
+    horseManeColor: "#7dd3fc",
+    hornShout: "THƯỜNG SƠN TRIỆU TỬ LONG!",
+    chats: [
+      "Thường Sơn Triệu Tử Long đây! Một thương xuyên thủng kẹt xe!",
+      "Bảy lần vào ra Trường Bản còn được, mấy cái ổ gà nhằm nhò gì!",
+      "Cưỡi Bạch Long Mã lướt phố cổ, 10 giây nữa có mặt xem pháo hoa!",
+      "Triệu Vân xuất trận! Xin phép vượt làn đón giao thừa trước nhé!",
+    ],
+  },
+  quan_vu: {
+    id: "quan_vu",
+    itemKind: "hero_quan_vu",
+    name: "Quan Vũ",
+    shortLabel: "THẺ QUAN VŨ",
+    mountName: "Xích Mã",
+    weaponName: "Thanh Long Yển Nguyệt Đao",
+    primaryColor: "#15803d",
+    accentColor: "#facc15",
+    auraColor: "#22c55e",
+    horseColor: "#9a3412",
+    horseManeColor: "#1f2937",
+    hornShout: "THANH LONG YỂN NGUYỆT ĐAO!",
+    chats: [
+      "Quan Vân Trường qua 5 ải vượt 6 đèn đỏ! Nhường đường đón Tết!",
+      "Vuốt râu cưỡi ngựa phi như bay, tắc đường tự động né sang hai bên!",
+      "Thanh Long Đao vung lên — cả đại lộ xanh đèn cho nhị ca đi!",
+      "Huynh đệ kẹt xe cứ bình tĩnh, Quan Vũ mở đường tới Hồ Gươm trước!",
+    ],
+  },
+  truong_phi: {
+    id: "truong_phi",
+    itemKind: "hero_truong_phi",
+    name: "Trương Phi",
+    shortLabel: "THẺ TRƯƠNG PHI",
+    mountName: "Ô Chùy Mã",
+    weaponName: "Trượng Bát Xà Mâu",
+    primaryColor: "#7c2d12",
+    accentColor: "#f59e0b",
+    auraColor: "#f59e0b",
+    horseColor: "#1f2937",
+    horseManeColor: "#9ca3af",
+    hornShout: "TRƯƠNG DỰC ĐỨC TỚI ĐÂY!",
+    chats: [
+      "Trương Dực Đức gầm một tiếng, kẹt xe 3 cây số dạt hết sang lề!",
+      "Cầm Xà Mâu đi đón giao thừa! Xe chết máy cũng tự nổ máy né ta!",
+      "Tắc đường à? Để ta hét một phát thông thẳng ra Quảng trường!",
+      "Yên Sơn Trương Phi tới! Đọ còi với tiếng gầm của ta không?!",
+    ],
+  },
+};
+
+export const HERO_IDS: ReadonlyArray<HeroId> = ["lu_bo", "trieu_van", "quan_vu", "truong_phi"];
+
+export const ROAD_LENGTH = 6600; // 6600m (>3x longer!) to Quảng trường giao thừa
 export const ROAD_HEIGHT = 440;
 export const TOP_SIDEWALK_MIN_Y = 46;
 export const TOP_SIDEWALK_MAX_Y = 94;
@@ -29,10 +155,10 @@ export const ASPHALT_MIN_Y = 104;
 export const ASPHALT_MAX_Y = 336;
 export const BOTTOM_SIDEWALK_MIN_Y = 348;
 export const BOTTOM_SIDEWALK_MAX_Y = 402;
-export const INTERSECTIONS = [520, 1080, 1580] as const;
+export const INTERSECTIONS = [720, 1480, 2260, 3050, 3860, 4680, 5480, 6160] as const;
 export const TRAFFIC_FINISH_X = ROAD_LENGTH - 72;
-export const TRAFFIC_PICKUP_RADIUS = 38;
-export const TRAFFIC_MAX_LUCKY_ITEMS = 12;
+export const TRAFFIC_PICKUP_RADIUS = 42;
+export const TRAFFIC_MAX_LUCKY_ITEMS = 44;
 export const HORN_COOLDOWN_MS = 900;
 export const EMOJI_COOLDOWN_MS = 600;
 export const TRAFFIC_CHAT_COOLDOWN_MS = 300;
@@ -113,9 +239,11 @@ export const TRAFFIC_FUNNY_QUOTES: ReadonlyArray<string> = [
   "Năm mới sắp đến, bạn thì chưa.",
   "Người ta bước sang năm mới, tôi nhích sang làn bên cạnh.",
   "2026 sắp kết thúc nhưng đoạn đường này thì chưa.",
-  "Còn 200m, dự kiến đến nơi vào năm sau.",
+  "Còn hơn 3km nữa, dự kiến đến nơi vào năm sau.",
   "Bạn không cô đơn. Chúng ta đang kẹt cùng nhau.",
   "Đèn đã xanh nhưng cuộc đời vẫn đỏ.",
+  "Vừa né ổ gà lại gặp chốt công an ra hỏi thăm.",
+  "Xe chết máy giữa đường, cả phố đứng ngắm pháo hoa.",
   "Đường tắc, tinh thần không tắc.",
 ];
 
@@ -208,6 +336,12 @@ export const TRAFFIC_EVENT_DEFS: ReadonlyArray<{
     subtitle: "Mọi người đang cổ vũ nhau tiến về Quảng trường!",
     durationMs: 7_500,
   },
+  {
+    kind: "police_checkpoint",
+    title: "Chốt CSGT kiểm tra đêm 30!",
+    subtitle: "Công an ra hỏi thăm giấy tờ & nồng độ cồn — giảm ga đi từ tốn thôi!",
+    durationMs: 9_500,
+  },
 ];
 
 export interface TrafficPlayer {
@@ -232,14 +366,31 @@ export interface TrafficPlayer {
   emojiAt: number;
   hornAt: number;
   titleId: TitleId;
+  heroId?: HeroId | null;
+  heroUntil?: number;
 }
 
 export interface LuckyItem {
   id: string;
   x: number;
   y: number;
-  kind: "lixi" | "firework" | "clover";
+  kind:
+    | "lixi"
+    | "firework"
+    | "clover"
+    | "hero_lu_bo"
+    | "hero_trieu_van"
+    | "hero_quan_vu"
+    | "hero_truong_phi";
   spawnedAt: number;
+}
+
+export function heroIdFromLuckyKind(kind: LuckyItem["kind"]): HeroId | null {
+  if (kind === "hero_lu_bo") return "lu_bo";
+  if (kind === "hero_trieu_van") return "trieu_van";
+  if (kind === "hero_quan_vu") return "quan_vu";
+  if (kind === "hero_truong_phi") return "truong_phi";
+  return null;
 }
 
 export interface NpcVehicle {
@@ -319,6 +470,8 @@ export type TrafficServerEvent =
       x: number;
       y: number;
       kind: LuckyItem["kind"];
+      heroId?: HeroId | null;
+      heroUntil?: number;
     }
   | { type: "lucky:spawned"; item: LuckyItem }
   | { type: "event:changed"; event: TrafficEventState | null; level: TrafficLevel }
@@ -384,7 +537,7 @@ export function computeTrafficLevel(
   let score = playerCount >= 6 ? 2 : playerCount >= 3 ? 1 : 0;
   if (remainingMs <= 5 * 60_000 && remainingMs > 0) score += 1;
   if (activeEventKind === "sudden_rush" || activeEventKind === "stalled_car") score += 1;
-  if (activeEventKind === "red_light_60s") score += 1;
+  if (activeEventKind === "red_light_60s" || activeEventKind === "police_checkpoint") score += 1;
   if (activeEventKind === "pedestrian_lane") score = Math.max(0, score - 1);
 
   if (score >= 3) return "gridlock";

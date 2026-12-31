@@ -145,8 +145,12 @@ export interface FireworksCallbacks {
 export class FireworksEngine {
   private canvas: HTMLCanvasElement;
   private ctx: CanvasRenderingContext2D;
+  private reflectCanvas: HTMLCanvasElement;
+  private reflectCtx: CanvasRenderingContext2D | null;
   private width = 0;
   private height = 0;
+  private dpr = 1;
+  private waterReflection = true;
   private bursts: Burst[] = [];
   private confetti: ConfettiPiece[] = [];
   private frameId = 0;
@@ -171,6 +175,8 @@ export class FireworksEngine {
     }
     this.canvas = canvas;
     this.ctx = ctx;
+    this.reflectCanvas = document.createElement("canvas");
+    this.reflectCtx = this.reflectCanvas.getContext("2d");
     this.callbacks = callbacks;
 
     this.mediaQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
@@ -215,6 +221,12 @@ export class FireworksEngine {
     this.pace = pace;
     this.clearEffects("auto");
     this.resetRoutine(180);
+    this.scheduleFrame();
+  }
+
+  public setWaterReflection(enabled: boolean): void {
+    if (this.waterReflection === enabled) return;
+    this.waterReflection = enabled;
     this.scheduleFrame();
   }
 
@@ -333,16 +345,30 @@ export class FireworksEngine {
     this.scheduleFrame();
   };
 
+  private getWaterMetrics(): { waterY: number; waterHeight: number } {
+    // Both 16:9 background photos are bottom-aligned with cover; water spans the bottom ~9.8% of the photo.
+    const renderedImgHeight = Math.max(this.height, (this.width * 9) / 16);
+    const waterHeight = Math.min(this.height * 0.24, renderedImgHeight * 0.098);
+    return {
+      waterY: Math.max(0, this.height - waterHeight),
+      waterHeight,
+    };
+  }
+
   private resize(): void {
     const host = this.canvas.parentElement;
     if (!host) return;
     const rect = host.getBoundingClientRect();
     this.width = rect.width;
     this.height = rect.height;
-    const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
-    this.canvas.width = Math.max(1, Math.round(this.width * dpr));
-    this.canvas.height = Math.max(1, Math.round(this.height * dpr));
-    this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    this.dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+    this.canvas.width = Math.max(1, Math.round(this.width * this.dpr));
+    this.canvas.height = Math.max(1, Math.round(this.height * this.dpr));
+    this.ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+
+    const { waterHeight } = this.getWaterMetrics();
+    this.reflectCanvas.width = Math.max(1, Math.round(this.width * 0.5));
+    this.reflectCanvas.height = Math.max(1, Math.round(Math.max(16, waterHeight * 0.6)));
   }
 
   private getYearPoints(): Array<[number, number]> {
@@ -506,7 +532,9 @@ export class FireworksEngine {
   private drawRocket(burst: Burst, time: number, x: number, y: number): void {
     const ctx = this.ctx;
     const progress = time / burst.ascent;
-    const originY = Math.max(this.height * 0.89, y + 28);
+    const { waterY } = this.getWaterMetrics();
+    const launchFloor = this.waterReflection ? waterY - 4 : this.height * 0.89;
+    const originY = Math.max(launchFloor, y + 28);
     const originX = x + this.width * burst.originOffset;
     const tailProgress = Math.max(0, progress - 0.18);
     const rx = x + (originX - x) * (1 - progress) ** 2;
@@ -629,6 +657,115 @@ export class FireworksEngine {
     ctx.stroke();
   }
 
+  private drawWaterReflection(now: number, waterY: number, waterHeight: number): void {
+    const ctx = this.ctx;
+    const rctx = this.reflectCtx;
+    if (!rctx || waterHeight < 4 || this.width < 4) return;
+
+    const rW = this.reflectCanvas.width;
+    const rH = this.reflectCanvas.height;
+    const skyPxH = Math.max(1, Math.min(this.canvas.height, Math.round(waterY * this.dpr)));
+
+    // Mirror the rendered sky vertically into the lightweight reflection buffer
+    rctx.save();
+    rctx.setTransform(1, 0, 0, 1, 0, 0);
+    rctx.clearRect(0, 0, rW, rH);
+    rctx.translate(0, rH);
+    rctx.scale(1, -1);
+    rctx.drawImage(this.canvas, 0, 0, this.canvas.width, skyPxH, 0, 0, rW, rH);
+    rctx.restore();
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0, waterY, this.width, waterHeight);
+    ctx.clip();
+    ctx.globalCompositeOperation = "lighter";
+
+    // 1. Rippled inverted mirror of actual firework shapes & light trails
+    const slices = this.reducedMotion ? 1 : 22;
+    for (let i = 0; i < slices; i += 1) {
+      const t0 = i / slices;
+      const t1 = (i + 1) / slices;
+      const srcY = t0 * rH;
+      const srcH = Math.max(0.5, (t1 - t0) * rH);
+      const dstY = waterY + t0 * waterHeight;
+      const dstH = (t1 - t0) * waterHeight + 0.7;
+      const wave = this.reducedMotion
+        ? 0
+        : Math.sin(now * 0.0028 + i * 0.85) * (1.2 + t0 * 4.6) +
+          Math.cos(now * 0.0017 + i * 1.45) * (0.7 + t0 * 2.2);
+      const edgeFade = i === 0 ? 0.55 : 1;
+      const depthFade = 0.66 - t0 * 0.24;
+      ctx.globalAlpha = edgeFade * depthFade;
+      ctx.drawImage(this.reflectCanvas, 0, srcY, rW, srcH, wave, dstY, this.width, dstH);
+    }
+
+    // 2. Shimmering vertical water-surface light columns & ripple glints beneath active bursts
+    for (const burst of this.bursts) {
+      const elapsed = now - burst.start;
+      if (elapsed < 0) continue;
+      const bx = burst.x * this.width;
+
+      if (elapsed < burst.ascent) {
+        // Subtle ascending rocket reflection streak on the water
+        const progress = elapsed / burst.ascent;
+        const originX = bx + this.width * burst.originOffset;
+        const rx = bx + (originX - bx) * (1 - progress) ** 2;
+        const streakH = waterHeight * (0.28 + progress * 0.42);
+        const grad = ctx.createLinearGradient(rx, waterY, rx, waterY + streakH);
+        grad.addColorStop(0, burst.color);
+        grad.addColorStop(1, "transparent");
+        ctx.globalAlpha = 0.26 * (1 - progress * 0.45);
+        ctx.fillStyle = grad;
+        ctx.fillRect(rx - 3, waterY, 6, streakH);
+        continue;
+      }
+
+      const age = (elapsed - burst.ascent) / 1000;
+      const lifeSec = burst.life / 1000;
+      if (age >= lifeSec) continue;
+
+      const fade = (1 - age / lifeSec) ** 1.35;
+      const flash = age < 0.38 ? (1 - age / 0.38) ** 2 : 0;
+      const spreadX = (36 + Math.min(1, age * 1.4) * 86) * burst.scale;
+
+      // Soft colored surface glow spreading across the lake/river under the burst
+      const glow = ctx.createRadialGradient(
+        bx,
+        waterY + waterHeight * 0.32,
+        2,
+        bx,
+        waterY + waterHeight * 0.45,
+        spreadX
+      );
+      glow.addColorStop(0, IVORY);
+      glow.addColorStop(0.24, burst.color);
+      glow.addColorStop(1, "transparent");
+      ctx.globalAlpha = (0.2 + flash * 0.24) * fade;
+      ctx.fillStyle = glow;
+      ctx.fillRect(bx - spreadX, waterY, spreadX * 2, waterHeight);
+
+      // Horizontal water-ripple shimmer streaks catching the firework color
+      if (!this.reducedMotion) {
+        const bars = 6;
+        for (let k = 0; k < bars; k += 1) {
+          const depth = (k + 0.5) / bars;
+          const ry = waterY + depth * waterHeight;
+          const phase = now * 0.0042 + k * 1.9 + burst.x * 14;
+          const pulse = 0.55 + 0.45 * Math.sin(phase);
+          const barW = spreadX * (0.48 + depth * 0.55) * (0.7 + 0.3 * Math.cos(phase * 0.7));
+          const driftX = Math.sin(phase * 0.85) * (3 + depth * 6);
+          const barH = 1.2 + depth * 1.6;
+          ctx.globalAlpha = (0.14 + flash * 0.2) * fade * pulse * (1 - depth * 0.35);
+          ctx.fillStyle = k === 1 && flash > 0.3 ? IVORY : burst.color;
+          ctx.fillRect(bx - barW * 0.5 + driftX, ry, barW, barH);
+        }
+      }
+    }
+
+    ctx.restore();
+  }
+
   private paint = (now: number): void => {
     this.frameId = 0;
     if (this.destroyed) return;
@@ -645,11 +782,25 @@ export class FireworksEngine {
     this.bursts = this.bursts.filter((b) => now < b.start + b.ascent + b.life);
     this.confetti = this.confetti.filter((c) => now < c.start + 3200);
 
+    const { waterY, waterHeight } = this.getWaterMetrics();
+    const hasSkyLight = this.bursts.length > 0 || Boolean(this.activeTrail || this.fadingTrail);
+
+    ctx.save();
+    if (this.waterReflection && waterHeight > 4) {
+      ctx.beginPath();
+      ctx.rect(0, 0, this.width, waterY + 2);
+      ctx.clip();
+    }
     ctx.globalCompositeOperation = "lighter";
     for (const burst of this.bursts) {
       this.drawBurst(burst, now);
     }
     this.drawTrail(now);
+    ctx.restore();
+
+    if (this.waterReflection && hasSkyLight) {
+      this.drawWaterReflection(now, waterY, waterHeight);
+    }
 
     ctx.globalCompositeOperation = "source-over";
     for (const piece of this.confetti) {

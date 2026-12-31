@@ -3,14 +3,20 @@ import {
   ASPHALT_MAX_Y,
   ASPHALT_MIN_Y,
   BOTTOM_SIDEWALK_MIN_Y,
+  HERO_CARDS,
+  HERO_TRANSFORM_DURATION_MS,
+  heroIdFromLuckyKind,
   INTERSECTIONS,
   ROAD_HEIGHT,
   ROAD_LENGTH,
   TRAFFIC_FINISH_X,
 } from "../../shared/trafficTypes";
 import type {
+  HeroId,
   LuckyItem,
   NpcVehicle,
+  ObstacleKind,
+  RoadObstacle,
   TrafficEventState,
   TrafficPlayer,
 } from "../../shared/trafficTypes";
@@ -19,6 +25,8 @@ export interface RenderTrafficPlayer extends TrafficPlayer {
   renderX: number;
   renderY: number;
   moving: boolean;
+  slowedKind?: ObstacleKind | null;
+  heroLocalUntil?: number;
 }
 
 export interface HornWave {
@@ -94,6 +102,7 @@ export function drawTrafficWorld(
     players: RenderTrafficPlayer[];
     selfId: string | null;
     npcs: NpcVehicle[];
+    obstacles: RoadObstacle[];
     luckyItems: LuckyItem[];
     redLight: boolean;
     activeEvent: TrafficEventState | null;
@@ -293,14 +302,26 @@ export function drawTrafficWorld(
     ctx.fillRect(dx, 216, 30, 3);
   }
 
-  // Road distance markers neatly painted in upper middle lane (clear of center divider)
+  // Road distance markers painted every 500m along the 6.6km boulevard
   ctx.fillStyle = "rgba(255, 224, 168, 0.34)";
   ctx.font = "700 14px 'Be Vietnam Pro', system-ui, sans-serif";
   ctx.textAlign = "center";
-  for (const distX of [400, 900, 1400, 1750]) {
+  for (let distX = 500; distX < TRAFFIC_FINISH_X - 240; distX += 500) {
     if (distX < visibleLeft || distX > visibleRight) continue;
     const rem = Math.max(0, Math.round(TRAFFIC_FINISH_X - distX));
     ctx.fillText(`→ CÒN ${rem}m`, distX, 193);
+  }
+
+  // Ground-level obstacles painted directly on asphalt (potholes, flood puddles, CSGT checkpoint zones)
+  for (const obs of options.obstacles) {
+    if (obs.x + obs.width < visibleLeft || obs.x - obs.width > visibleRight) continue;
+    if (obs.kind === "pothole") {
+      drawPothole(ctx, obs, nowMs);
+    } else if (obs.kind === "flood_puddle") {
+      drawFloodPuddle(ctx, obs, nowMs);
+    } else if (obs.kind === "police_check") {
+      drawPoliceZone(ctx, obs, nowMs);
+    }
   }
 
   // 3. Lower sidewalk + Hanoi lakeside trees & lanterns
@@ -480,6 +501,26 @@ export function drawTrafficWorld(
     });
   }
 
+  for (const obs of options.obstacles) {
+    if (obs.x + obs.width < visibleLeft || obs.x - obs.width > visibleRight) continue;
+    if (obs.kind === "broken_car") {
+      entries.push({
+        y: obs.y,
+        draw: () => drawBrokenCar(ctx, obs, nowMs),
+      });
+    } else if (obs.kind === "police_check") {
+      entries.push({
+        y: obs.y - 4,
+        draw: () => drawPoliceOfficer(ctx, obs, nowMs),
+      });
+    } else if (obs.kind === "construction") {
+      entries.push({
+        y: obs.y,
+        draw: () => drawConstructionBarrier(ctx, obs, nowMs),
+      });
+    }
+  }
+
   for (const p of options.players) {
     entries.push({
       y: p.renderY,
@@ -511,16 +552,19 @@ export function drawTrafficWorld(
     ctx.restore();
   }
 
-  // 9. Lucky item pickup popups
+  // 9. Lucky item & obstacle warning popups
   for (const pop of options.pickupPops) {
-    const age = (nowMs - pop.startedAt) / 650;
+    const age = (nowMs - pop.startedAt) / 1050;
     if (age < 0 || age >= 1) continue;
     ctx.save();
-    ctx.globalAlpha = 1 - age;
-    ctx.fillStyle = "#fff0c9";
-    ctx.font = "700 12.5px 'Be Vietnam Pro', system-ui, sans-serif";
+    ctx.globalAlpha = 1 - Math.max(0, (age - 0.55) / 0.45);
+    ctx.font = "700 12px 'Be Vietnam Pro', system-ui, sans-serif";
     ctx.textAlign = "center";
-    ctx.fillText(pop.label, pop.x, pop.y - 22 - age * 26);
+    ctx.lineWidth = 3.2;
+    ctx.strokeStyle = "rgba(20, 10, 22, 0.9)";
+    ctx.strokeText(pop.label, pop.x, pop.y - 24 - age * 28);
+    ctx.fillStyle = "#fff0c9";
+    ctx.fillText(pop.label, pop.x, pop.y - 24 - age * 28);
     ctx.restore();
   }
 
@@ -534,11 +578,96 @@ function drawLuckyItem(
   lowGraphics: boolean
 ): void {
   const bob = Math.sin(nowMs * 0.005 + item.x * 0.04) * 3.5;
+  const heroId = heroIdFromLuckyKind(item.kind);
+
   ctx.save();
   ctx.translate(item.x, item.y + bob);
 
+  if (heroId) {
+    const hero = HERO_CARDS[heroId];
+    const pulse = 0.85 + 0.15 * Math.sin(nowMs * 0.008 + item.x * 0.05);
+
+    // Radiant rotating aura behind hero card
+    if (!lowGraphics) {
+      ctx.save();
+      ctx.globalAlpha = 0.34 * pulse;
+      ctx.fillStyle = hero.auraColor;
+      ctx.beginPath();
+      ctx.arc(0, 0, 23 * pulse, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Orbiting golden sparks
+      ctx.globalAlpha = 0.9;
+      ctx.fillStyle = "#ffe599";
+      for (let i = 0; i < 3; i += 1) {
+        const a = nowMs * 0.004 + (i * Math.PI * 2) / 3;
+        ctx.beginPath();
+        ctx.arc(Math.cos(a) * 18, Math.sin(a) * 14, 2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+
+    // Ornate Three Kingdoms collectible card body
+    ctx.fillStyle = "#1d1020";
+    ctx.strokeStyle = "#ffd670";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.roundRect(-12, -16, 24, 30, 4);
+    ctx.fill();
+    ctx.stroke();
+
+    // Inner hero banner color panel
+    ctx.fillStyle = hero.primaryColor;
+    ctx.beginPath();
+    ctx.roundRect(-9.5, -13.5, 19, 17, 2.5);
+    ctx.fill();
+
+    // Miniature crossed spear / weapon icon inside card
+    ctx.strokeStyle = hero.accentColor;
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.moveTo(-6, 1);
+    ctx.lineTo(6, -11);
+    ctx.stroke();
+    ctx.fillStyle = "#fff8dc";
+    ctx.beginPath();
+    ctx.moveTo(7.5, -12.5);
+    ctx.lineTo(3, -10.5);
+    ctx.lineTo(5.5, -8);
+    ctx.closePath();
+    ctx.fill();
+
+    // Card star emblem at bottom
+    ctx.fillStyle = "#ffd670";
+    ctx.font = "800 7px 'Be Vietnam Pro', system-ui, sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillText("★ ★ ★", 0, 11);
+
+    // Floating crisp hero card label above card
+    ctx.font = "800 8.5px 'Be Vietnam Pro', system-ui, sans-serif";
+    const textW = ctx.measureText(hero.shortLabel).width + 10;
+    ctx.fillStyle = "rgba(24, 11, 24, 0.92)";
+    ctx.strokeStyle = hero.accentColor;
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.roundRect(-textW / 2, -32, textW, 13, 6);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = "#fff5d6";
+    ctx.fillText(hero.shortLabel, 0, -22.5);
+
+    ctx.restore();
+    return;
+  }
+
   if (!lowGraphics) {
-    ctx.fillStyle = item.kind === "lixi" ? "rgba(232, 84, 79, 0.28)" : item.kind === "clover" ? "rgba(74, 222, 128, 0.26)" : "rgba(255, 214, 130, 0.3)";
+    ctx.fillStyle =
+      item.kind === "lixi"
+        ? "rgba(232, 84, 79, 0.28)"
+        : item.kind === "clover"
+          ? "rgba(74, 222, 128, 0.26)"
+          : "rgba(255, 214, 130, 0.3)";
     ctx.beginPath();
     ctx.arc(0, 0, 17, 0, Math.PI * 2);
     ctx.fill();
@@ -715,16 +844,42 @@ function drawPlayerVehicle(
   lowGraphics: boolean,
   headlightGrad: CanvasGradient
 ): void {
+  const activeHeroId: HeroId | null =
+    player.heroId && player.heroLocalUntil && nowMs < player.heroLocalUntil ? player.heroId : null;
+  const heroMeta = activeHeroId ? HERO_CARDS[activeHeroId] : null;
+  const heroRemainingMs = activeHeroId && player.heroLocalUntil ? Math.max(0, player.heroLocalUntil - nowMs) : 0;
+
   const meta = getColorMeta(player.color);
-  const bob = player.moving ? Math.sin(nowMs * 0.018 + player.x * 0.04) * 2.2 : 0;
+  const bumpJolt = activeHeroId
+    ? Math.sin(nowMs * 0.026) * 2.8
+    : player.slowedKind === "pothole"
+      ? Math.sin(nowMs * 0.055) * 4.2
+      : player.moving
+        ? Math.sin(nowMs * 0.018 + player.x * 0.04) * 2.2
+        : 0;
   const dir = player.facing === "left" ? -1 : 1;
 
   ctx.save();
   ctx.translate(player.renderX, player.renderY);
 
-  // Grounded highlight ring directly beneath tires/feet for local player
-  if (isSelf) {
-    ctx.strokeStyle = "rgba(255, 218, 154, 0.92)";
+  // Grounded highlight ring directly beneath hooves/tires/feet
+  if (heroMeta) {
+    const pulse = 0.78 + 0.22 * Math.sin(nowMs * 0.012);
+    ctx.fillStyle = heroMeta.auraColor;
+    ctx.globalAlpha = 0.22 * pulse;
+    ctx.beginPath();
+    ctx.ellipse(0, 11, 38 * pulse, 11 * pulse, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.globalAlpha = 1;
+    ctx.strokeStyle = heroMeta.accentColor;
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.ellipse(0, 11, 34, 9.5, 0, 0, Math.PI * 2);
+    ctx.stroke();
+  } else if (isSelf) {
+    ctx.strokeStyle = player.slowedKind
+      ? "rgba(251, 146, 60, 0.95)"
+      : "rgba(255, 218, 154, 0.92)";
     ctx.lineWidth = 2.2;
     ctx.beginPath();
     ctx.ellipse(0, 10, player.vehicle === "car" ? 34 : 22, 8, 0, 0, Math.PI * 2);
@@ -733,9 +888,11 @@ function drawPlayerVehicle(
 
   ctx.save();
   ctx.scale(dir, 1);
-  ctx.translate(0, bob);
+  ctx.translate(0, bumpJolt);
 
-  if (player.vehicle === "car") {
+  if (heroMeta) {
+    drawMountedHero(ctx, heroMeta.id, player.moving, nowMs, lowGraphics);
+  } else if (player.vehicle === "car") {
     // Player car soft headlight cone
     if (!lowGraphics) {
       ctx.save();
@@ -842,19 +999,43 @@ function drawPlayerVehicle(
 
   ctx.restore();
 
-  // Nameplate below player
-  ctx.font = "600 10.5px 'Be Vietnam Pro', system-ui, sans-serif";
+  // Nameplate below player (hero-styled golden badge + timer bar when transformed!)
+  ctx.font = "700 10.5px 'Be Vietnam Pro', system-ui, sans-serif";
   ctx.textAlign = "center";
-  const label = isSelf ? `${player.name} (bạn)` : player.name;
-  const pillW = ctx.measureText(label).width + 12;
-  ctx.fillStyle = isSelf ? "rgba(255, 218, 154, 0.94)" : "rgba(26, 14, 28, 0.86)";
+  const heroSec = Math.ceil(heroRemainingMs / 1000);
+  const label = heroMeta
+    ? `${heroMeta.name} · ${player.name} (${heroSec}s)`
+    : isSelf
+      ? `${player.name} (bạn)`
+      : player.name;
+  const pillW = ctx.measureText(label).width + 14;
+  ctx.fillStyle = heroMeta
+    ? "rgba(38, 14, 24, 0.94)"
+    : isSelf
+      ? "rgba(255, 218, 154, 0.94)"
+      : "rgba(26, 14, 28, 0.86)";
   ctx.beginPath();
-  ctx.roundRect(-pillW / 2, 17, pillW, 17, 8);
+  ctx.roundRect(-pillW / 2, 17, pillW, 18, 9);
   ctx.fill();
-  ctx.fillStyle = isSelf ? "#2b1620" : "#fff3e5";
-  ctx.fillText(label, 0, 29);
+  if (heroMeta) {
+    ctx.strokeStyle = heroMeta.accentColor;
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+  }
+  ctx.fillStyle = heroMeta ? "#ffe9ad" : isSelf ? "#2b1620" : "#fff3e5";
+  ctx.fillText(label, 0, 29.5);
+
+  if (heroMeta) {
+    const ratio = Math.min(1, heroRemainingMs / HERO_TRANSFORM_DURATION_MS);
+    const barW = Math.max(46, pillW - 10);
+    ctx.fillStyle = "rgba(18, 8, 18, 0.8)";
+    ctx.fillRect(-barW / 2, 37, barW, 3.5);
+    ctx.fillStyle = heroMeta.accentColor;
+    ctx.fillRect(-barW / 2, 37, barW * ratio, 3.5);
+  }
 
   // Floating emoji reaction (shifts right when chat bubble is also showing)
+  const bubbleY = heroMeta ? -98 : -78;
   const hasChat = Boolean(player.chatText && nowMs - player.chatAt < CHAT_BUBBLE_DURATION_MS);
   if (player.emojiText && nowMs - player.emojiAt < 2600) {
     const eAge = (nowMs - player.emojiAt) / 2600;
@@ -862,29 +1043,388 @@ function drawPlayerVehicle(
     ctx.globalAlpha = 1 - Math.max(0, (eAge - 0.65) / 0.35);
     ctx.font = "22px system-ui, sans-serif";
     ctx.textAlign = "center";
-    ctx.fillText(player.emojiText, hasChat ? 26 : 0, -48 - eAge * 18);
+    ctx.fillText(player.emojiText, hasChat ? 26 : 0, (heroMeta ? -66 : -48) - eAge * 18);
     ctx.restore();
   }
 
-  // Floating chat bubble
+  // Floating chat bubble (hero chat gets golden border & wider readable pill!)
   if (hasChat && player.chatText) {
     const remaining = CHAT_BUBBLE_DURATION_MS - (nowMs - player.chatAt);
     const alpha = Math.min(1, remaining / 600);
     ctx.save();
     ctx.globalAlpha = alpha;
-    ctx.font = "500 11.5px 'Be Vietnam Pro', system-ui, sans-serif";
-    const maxBubbleW = 190;
-    const text = player.chatText.length > 44 ? `${player.chatText.slice(0, 43)}…` : player.chatText;
-    const measured = Math.min(maxBubbleW, ctx.measureText(text).width + 18);
-    ctx.fillStyle = "rgba(255, 245, 232, 0.96)";
+    ctx.font = heroMeta
+      ? "600 11.5px 'Be Vietnam Pro', system-ui, sans-serif"
+      : "500 11.5px 'Be Vietnam Pro', system-ui, sans-serif";
+    const maxBubbleW = heroMeta ? 245 : 190;
+    const text =
+      player.chatText.length > 62 ? `${player.chatText.slice(0, 61)}…` : player.chatText;
+    const measured = Math.min(maxBubbleW, ctx.measureText(text).width + 20);
+    ctx.fillStyle = heroMeta ? "rgba(255, 248, 224, 0.98)" : "rgba(255, 245, 232, 0.96)";
     ctx.beginPath();
-    ctx.roundRect(-measured / 2, -78, measured, 24, 10);
+    ctx.roundRect(-measured / 2, bubbleY, measured, 25, 10);
     ctx.fill();
+    if (heroMeta) {
+      ctx.strokeStyle = heroMeta.accentColor;
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+    }
     ctx.fillStyle = "#2b1620";
     ctx.textAlign = "center";
-    ctx.fillText(text, 0, -62, maxBubbleW - 12);
+    ctx.fillText(text, 0, bubbleY + 16.5, maxBubbleW - 14);
     ctx.restore();
   }
+
+  ctx.restore();
+}
+
+function drawMountedHero(
+  ctx: CanvasRenderingContext2D,
+  heroId: HeroId,
+  moving: boolean,
+  nowMs: number,
+  lowGraphics: boolean
+): void {
+  const hero = HERO_CARDS[heroId];
+  const gallop = nowMs * (moving ? 0.028 : 0.012);
+  const legA = Math.sin(gallop) * 10;
+  const legB = Math.sin(gallop + Math.PI) * 10;
+  const spearThrust = Math.sin(nowMs * 0.02) * 3.5;
+
+  // Fiery / radiant speed lines & hoof sparks streaming behind the warhorse
+  if (!lowGraphics) {
+    ctx.save();
+    for (let s = 0; s < 4; s += 1) {
+      const p = ((nowMs * 0.004 + s * 0.27) % 1);
+      const sx = -26 - p * 34;
+      const sy = -14 + s * 8 + Math.sin(nowMs * 0.01 + s) * 2;
+      ctx.strokeStyle = s % 2 === 0 ? hero.auraColor : hero.accentColor;
+      ctx.globalAlpha = (1 - p) * 0.65;
+      ctx.lineWidth = 2.2 - p * 1.2;
+      ctx.beginPath();
+      ctx.moveTo(sx, sy);
+      ctx.lineTo(sx - 14, sy);
+      ctx.stroke();
+    }
+    // Hoof dust / fire sparks
+    for (let k = 0; k < 3; k += 1) {
+      const t = ((nowMs * 0.005 + k * 0.35) % 1);
+      ctx.fillStyle = k % 2 === 0 ? hero.accentColor : hero.auraColor;
+      ctx.globalAlpha = (1 - t) * 0.75;
+      ctx.beginPath();
+      ctx.arc(-18 - t * 26, 9 - t * 7, 2.6 * (1 - t * 0.4), 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  // --- GALLOPING WARHORSE ---
+  // Flowing horse tail
+  const tailWave = Math.sin(nowMs * 0.018) * 5;
+  ctx.strokeStyle = hero.horseManeColor;
+  ctx.lineWidth = 5;
+  ctx.lineCap = "round";
+  ctx.beginPath();
+  ctx.moveTo(-20, -11);
+  ctx.quadraticCurveTo(-32, -13 + tailWave * 0.6, -38, -4 + tailWave);
+  ctx.stroke();
+
+  // Far-side galloping legs
+  ctx.strokeStyle = "#18101c";
+  ctx.lineWidth = 4;
+  ctx.beginPath();
+  ctx.moveTo(-13, -3);
+  ctx.lineTo(-17 + legB * 0.65, 9);
+  ctx.moveTo(13, -3);
+  ctx.lineTo(17 + legA * 0.65, 9);
+  ctx.stroke();
+
+  // Horse muscular torso
+  ctx.fillStyle = hero.horseColor;
+  ctx.beginPath();
+  ctx.roundRect(-22, -16, 40, 17, 8);
+  ctx.fill();
+
+  // Ornate armored saddlecloth (yên ngựa chiến)
+  ctx.fillStyle = hero.primaryColor;
+  ctx.strokeStyle = hero.accentColor;
+  ctx.lineWidth = 1.4;
+  ctx.beginPath();
+  ctx.roundRect(-12, -17, 20, 14, 4);
+  ctx.fill();
+  ctx.stroke();
+
+  // Near-side galloping legs + hooves
+  ctx.strokeStyle = hero.horseColor;
+  ctx.lineWidth = 4.5;
+  ctx.beginPath();
+  ctx.moveTo(-14, -2);
+  ctx.lineTo(-16 + legA * 0.75, 10);
+  ctx.moveTo(12, -2);
+  ctx.lineTo(18 + legB * 0.75, 10);
+  ctx.stroke();
+  ctx.fillStyle = "#140c16";
+  ctx.beginPath();
+  ctx.arc(-16 + legA * 0.75, 10.5, 2.5, 0, Math.PI * 2);
+  ctx.arc(18 + legB * 0.75, 10.5, 2.5, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Arched horse neck & head
+  const headNod = Math.sin(gallop) * 1.8;
+  ctx.fillStyle = hero.horseColor;
+  ctx.beginPath();
+  ctx.moveTo(10, -14);
+  ctx.lineTo(22, -28 + headNod);
+  ctx.lineTo(31, -24 + headNod);
+  ctx.lineTo(34, -18 + headNod);
+  ctx.lineTo(27, -15 + headNod);
+  ctx.lineTo(18, -5);
+  ctx.closePath();
+  ctx.fill();
+
+  // Horse ears & flowing mane
+  ctx.fillStyle = hero.horseColor;
+  ctx.beginPath();
+  ctx.moveTo(22, -28 + headNod);
+  ctx.lineTo(25, -34 + headNod);
+  ctx.lineTo(27, -27 + headNod);
+  ctx.closePath();
+  ctx.fill();
+
+  ctx.strokeStyle = hero.horseManeColor;
+  ctx.lineWidth = 3.2;
+  ctx.beginPath();
+  ctx.moveTo(21, -28 + headNod);
+  ctx.quadraticCurveTo(13, -24, 10, -14);
+  ctx.stroke();
+
+  // Golden bridle & fiery horse eye
+  ctx.strokeStyle = hero.accentColor;
+  ctx.lineWidth = 1.2;
+  ctx.beginPath();
+  ctx.moveTo(31, -20 + headNod);
+  ctx.lineTo(23, -24 + headNod);
+  ctx.lineTo(8, -22);
+  ctx.stroke();
+  ctx.fillStyle = "#ffe599";
+  ctx.beginPath();
+  ctx.arc(26.5, -23 + headNod, 1.4, 0, Math.PI * 2);
+  ctx.fill();
+
+  // --- MOUNTED THREE KINGDOMS GENERAL ---
+  // Flowing battle cape billowing behind the general
+  const capeWave = Math.sin(nowMs * 0.022) * 5;
+  ctx.fillStyle =
+    heroId === "trieu_van"
+      ? "#f1f5f9"
+      : heroId === "quan_vu"
+        ? "#166534"
+        : heroId === "truong_phi"
+          ? "#451a03"
+          : "#b91c1c";
+  ctx.beginPath();
+  ctx.moveTo(-6, -33);
+  ctx.quadraticCurveTo(-24, -34 + capeWave * 0.5, -36, -22 + capeWave);
+  ctx.lineTo(-27, -14 + capeWave * 0.6);
+  ctx.lineTo(-4, -18);
+  ctx.closePath();
+  ctx.fill();
+
+  // General armored torso & golden pauldrons
+  ctx.fillStyle = hero.primaryColor;
+  ctx.strokeStyle = hero.accentColor;
+  ctx.lineWidth = 1.4;
+  ctx.beginPath();
+  ctx.roundRect(-10, -35, 18, 20, 6);
+  ctx.fill();
+  ctx.stroke();
+  // Chest plate emblem
+  ctx.fillStyle = hero.accentColor;
+  ctx.beginPath();
+  ctx.arc(0, -26, 3.6, 0, Math.PI * 2);
+  ctx.fill();
+
+  // General Head & Iconic Headgear / Beard
+  const headX = 0;
+  const headY = -43;
+  ctx.fillStyle = heroId === "quan_vu" ? "#e06d53" : heroId === "truong_phi" ? "#c68b59" : "#fde6cf";
+  ctx.beginPath();
+  ctx.arc(headX, headY, 8.2, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Determined warrior eye
+  ctx.fillStyle = "#1c1018";
+  ctx.beginPath();
+  ctx.arc(headX + 3.4, headY - 0.5, 1.4, 0, Math.PI * 2);
+  ctx.fill();
+
+  if (heroId === "lu_bo") {
+    // Golden Imperial Coronet + TWO iconic sweeping pheasant feathers (Trĩ Vĩ Quan!)
+    ctx.fillStyle = "#fbbf24";
+    ctx.beginPath();
+    ctx.roundRect(headX - 7, headY - 12, 14, 6, 2);
+    ctx.fill();
+    ctx.fillStyle = "#dc2626";
+    ctx.beginPath();
+    ctx.arc(headX + 1, headY - 12, 2.5, 0, Math.PI * 2);
+    ctx.fill();
+
+    const featherWave = Math.sin(nowMs * 0.016) * 4.5;
+    ctx.strokeStyle = "#f59e0b";
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.moveTo(headX - 1, headY - 13);
+    ctx.bezierCurveTo(headX - 16, headY - 30 + featherWave, headX - 30, headY - 26 - featherWave, headX - 40, headY - 16 + featherWave);
+    ctx.moveTo(headX + 1, headY - 13);
+    ctx.bezierCurveTo(headX - 12, headY - 34 - featherWave, headX - 24, headY - 32 + featherWave, headX - 35, headY - 24 - featherWave);
+    ctx.stroke();
+    // Red-gold feather tips
+    ctx.fillStyle = "#ef4444";
+    ctx.beginPath();
+    ctx.arc(headX - 40, headY - 16 + featherWave, 2.4, 0, Math.PI * 2);
+    ctx.arc(headX - 35, headY - 24 - featherWave, 2.4, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (heroId === "trieu_van") {
+    // Gleaming Silver Helmet + fluttering white-cyan dragon plume
+    ctx.fillStyle = "#e2e8f0";
+    ctx.strokeStyle = "#38bdf8";
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.arc(headX, headY - 2, 8.8, Math.PI, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    const plumeWave = Math.sin(nowMs * 0.018) * 3.5;
+    ctx.strokeStyle = "#7dd3fc";
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(headX - 1, headY - 11);
+    ctx.quadraticCurveTo(headX - 16, headY - 18 + plumeWave, headX - 26, headY - 10 + plumeWave);
+    ctx.stroke();
+  } else if (heroId === "quan_vu") {
+    // Emerald warrior cap + iconic long flowing black beard!
+    ctx.fillStyle = "#15803d";
+    ctx.beginPath();
+    ctx.roundRect(headX - 8, headY - 12, 16, 7, 3);
+    ctx.fill();
+    ctx.fillStyle = "#facc15";
+    ctx.fillRect(headX - 8, headY - 6.5, 16, 2);
+    // Long flowing beard
+    const beardWave = Math.sin(nowMs * 0.014) * 3;
+    ctx.strokeStyle = "#111827";
+    ctx.lineWidth = 3.5;
+    ctx.beginPath();
+    ctx.moveTo(headX + 3, headY + 6);
+    ctx.quadraticCurveTo(headX + 1, headY + 16, headX - 6 + beardWave, headY + 22);
+    ctx.stroke();
+  } else {
+    // Trương Phi: warrior headband + fierce spiky black beard
+    ctx.fillStyle = "#1c1917";
+    ctx.beginPath();
+    ctx.arc(headX, headY - 2, 8.6, Math.PI, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "#f59e0b";
+    ctx.fillRect(headX - 8, headY - 6, 16, 2.8);
+    // Wild bristled beard
+    ctx.fillStyle = "#111827";
+    ctx.beginPath();
+    ctx.moveTo(headX - 2, headY + 4);
+    ctx.lineTo(headX + 9, headY + 5);
+    ctx.lineTo(headX + 5, headY + 13);
+    ctx.lineTo(headX - 1, headY + 11);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  // --- ICONIC LONG SPEAR / HALBERD / GLAIVE HELD IN HAND ---
+  ctx.save();
+  ctx.translate(4 + spearThrust, -26);
+  ctx.rotate(-0.14 + Math.sin(gallop) * 0.04);
+
+  // Polearm shaft
+  ctx.strokeStyle = heroId === "trieu_van" ? "#cbd5e1" : "#b45309";
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(-24, 5);
+  ctx.lineTo(44, -6);
+  ctx.stroke();
+
+  // Fluttering crimson/white weapon tassel below blade
+  const tasselWave = Math.sin(nowMs * 0.025) * 4;
+  ctx.strokeStyle = heroId === "trieu_van" ? "#e0f2fe" : "#ef4444";
+  ctx.lineWidth = 2.6;
+  ctx.beginPath();
+  ctx.moveTo(38, -5);
+  ctx.quadraticCurveTo(33, 3 + tasselWave * 0.4, 28, 7 + tasselWave);
+  ctx.stroke();
+
+  if (heroId === "lu_bo") {
+    // Phương Thiên Họa Kích (double crescent halberd blade + gleaming spearhead)
+    ctx.fillStyle = "#fef08a";
+    ctx.strokeStyle = "#f59e0b";
+    ctx.lineWidth = 1.2;
+    // Main spear tip
+    ctx.beginPath();
+    ctx.moveTo(43, -6);
+    ctx.lineTo(60, -9);
+    ctx.lineTo(44, -2);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    // Iconic crescent side-blades
+    ctx.beginPath();
+    ctx.arc(43, -12, 7.5, 0.2, Math.PI - 0.1);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(44, 0, 7, Math.PI + 0.1, Math.PI * 2 - 0.2);
+    ctx.stroke();
+  } else if (heroId === "trieu_van") {
+    // Long Đảm Ngân Thương (gleaming silver dragon spear + glowing cyan energy tip!)
+    if (!lowGraphics) {
+      ctx.fillStyle = "rgba(56, 189, 248, 0.35)";
+      ctx.beginPath();
+      ctx.ellipse(52, -7.5, 13, 5.5, -0.15, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.fillStyle = "#f8fafc";
+    ctx.strokeStyle = "#38bdf8";
+    ctx.lineWidth = 1.3;
+    ctx.beginPath();
+    ctx.moveTo(41, -9);
+    ctx.lineTo(63, -9.5);
+    ctx.lineTo(42, -2);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  } else if (heroId === "quan_vu") {
+    // Thanh Long Yển Nguyệt Đao (wide sweeping crescent glaive blade!)
+    ctx.fillStyle = "#d1fae5";
+    ctx.strokeStyle = "#10b981";
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(39, -5);
+    ctx.quadraticCurveTo(51, -18, 62, -9);
+    ctx.quadraticCurveTo(52, 2, 40, -3);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  } else {
+    // Trượng Bát Xà Mâu (wavy zig-zag serpent spear blade!)
+    ctx.strokeStyle = "#fde68a";
+    ctx.lineWidth = 3.2;
+    ctx.beginPath();
+    ctx.moveTo(42, -5.5);
+    ctx.lineTo(47, -9);
+    ctx.lineTo(52, -4);
+    ctx.lineTo(57, -9.5);
+    ctx.lineTo(63, -7);
+    ctx.stroke();
+  }
+
+  // Hero gripping gauntlet
+  ctx.fillStyle = hero.accentColor;
+  ctx.beginPath();
+  ctx.arc(0, 1, 3.2, 0, Math.PI * 2);
+  ctx.fill();
 
   ctx.restore();
 }
@@ -942,4 +1482,343 @@ function drawHeadAndAccessory(
     ctx.fillStyle = "#ffd18b";
     ctx.fillRect(x - 8, y + 7, 16, 4);
   }
+}
+
+function drawPothole(ctx: CanvasRenderingContext2D, obs: RoadObstacle, nowMs: number): void {
+  ctx.save();
+  ctx.translate(obs.x, obs.y);
+
+  // Cracked outer rim
+  ctx.fillStyle = "#3a3142";
+  ctx.beginPath();
+  ctx.ellipse(0, 0, obs.width * 0.52, obs.height * 0.54, -0.08, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Deep dark crater
+  ctx.fillStyle = "#0e0a12";
+  ctx.beginPath();
+  ctx.ellipse(1, 1, obs.width * 0.42, obs.height * 0.4, -0.08, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Murky water sheen inside pothole
+  ctx.fillStyle = "rgba(110, 165, 210, 0.25)";
+  ctx.beginPath();
+  ctx.ellipse(-2, 2, obs.width * 0.26, obs.height * 0.2, 0.08, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Radiating asphalt crack lines
+  ctx.strokeStyle = "rgba(12, 8, 16, 0.85)";
+  ctx.lineWidth = 1.2;
+  ctx.beginPath();
+  ctx.moveTo(-obs.width * 0.45, -2);
+  ctx.lineTo(-obs.width * 0.62, -6);
+  ctx.moveTo(obs.width * 0.4, 4);
+  ctx.lineTo(obs.width * 0.58, 9);
+  ctx.moveTo(4, -obs.height * 0.46);
+  ctx.lineTo(10, -obs.height * 0.66);
+  ctx.stroke();
+
+  // Subtle warning dot pulse so drivers can spot and dodge it
+  const pulse = 0.55 + 0.45 * Math.sin(nowMs * 0.006 + obs.x);
+  ctx.fillStyle = `rgba(251, 191, 36, ${pulse * 0.7})`;
+  ctx.font = "700 8.5px 'Be Vietnam Pro', system-ui, sans-serif";
+  ctx.textAlign = "center";
+  ctx.fillText("Ổ GÀ", 0, -obs.height * 0.68);
+  ctx.restore();
+}
+
+function drawFloodPuddle(ctx: CanvasRenderingContext2D, obs: RoadObstacle, nowMs: number): void {
+  ctx.save();
+  ctx.translate(obs.x, obs.y);
+
+  // Shimmering rainwater patch
+  ctx.fillStyle = "rgba(56, 148, 214, 0.34)";
+  ctx.beginPath();
+  ctx.ellipse(0, 0, obs.width * 0.52, obs.height * 0.52, 0.04, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.fillStyle = "rgba(125, 211, 252, 0.2)";
+  ctx.beginPath();
+  ctx.ellipse(-6, -2, obs.width * 0.32, obs.height * 0.28, -0.05, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Animated water ripple ring
+  const ringT = (nowMs * 0.0008 + obs.x * 0.01) % 1;
+  ctx.strokeStyle = `rgba(186, 230, 253, ${(1 - ringT) * 0.45})`;
+  ctx.lineWidth = 1.2;
+  ctx.beginPath();
+  ctx.ellipse(
+    4,
+    2,
+    obs.width * (0.12 + ringT * 0.32),
+    obs.height * (0.12 + ringT * 0.3),
+    0,
+    0,
+    Math.PI * 2
+  );
+  ctx.stroke();
+
+  ctx.fillStyle = "rgba(186, 230, 253, 0.68)";
+  ctx.font = "700 8px 'Be Vietnam Pro', system-ui, sans-serif";
+  ctx.textAlign = "center";
+  ctx.fillText("NGẬP NƯỚC", 0, -obs.height * 0.58);
+  ctx.restore();
+}
+
+function drawPoliceZone(ctx: CanvasRenderingContext2D, obs: RoadObstacle, nowMs: number): void {
+  const pulse = 0.5 + 0.5 * Math.sin(nowMs * 0.007 + obs.x);
+  ctx.save();
+  ctx.translate(obs.x, obs.y);
+
+  // Amber-red inspection lane highlight
+  ctx.fillStyle = `rgba(245, 158, 11, ${0.12 + pulse * 0.1})`;
+  ctx.beginPath();
+  ctx.roundRect(-obs.width * 0.52, -obs.height * 0.48, obs.width * 1.04, obs.height * 0.96, 8);
+  ctx.fill();
+
+  ctx.strokeStyle = `rgba(251, 191, 36, ${0.42 + pulse * 0.32})`;
+  ctx.lineWidth = 1.5;
+  ctx.strokeRect(-obs.width * 0.5, -obs.height * 0.46, obs.width, obs.height * 0.92);
+  ctx.restore();
+}
+
+function drawTrafficCone(ctx: CanvasRenderingContext2D, x: number, y: number): void {
+  ctx.fillStyle = "#f97316";
+  ctx.beginPath();
+  ctx.moveTo(x, y - 10);
+  ctx.lineTo(x - 5.5, y + 3);
+  ctx.lineTo(x + 5.5, y + 3);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = "#fff7ed";
+  ctx.fillRect(x - 3.2, y - 4.5, 6.4, 2.5);
+  ctx.fillStyle = "#c2410c";
+  ctx.fillRect(x - 6.5, y + 2, 13, 2.2);
+}
+
+function drawPoliceOfficer(ctx: CanvasRenderingContext2D, obs: RoadObstacle, nowMs: number): void {
+  const wave = Math.sin(nowMs * 0.009 + obs.x) * 0.45;
+  const flashRed = Math.floor(nowMs / 280) % 2 === 0;
+
+  ctx.save();
+  ctx.translate(obs.x, obs.y);
+
+  // Safety cones framing the checkpoint
+  drawTrafficCone(ctx, -obs.width * 0.42, obs.height * 0.32);
+  drawTrafficCone(ctx, obs.width * 0.42, obs.height * 0.32);
+
+  // Mini "CHỐT CSGT" sign board
+  ctx.fillStyle = "#1e293b";
+  ctx.fillRect(-26, -24, 3, 22);
+  ctx.fillStyle = "#f59e0b";
+  ctx.beginPath();
+  ctx.roundRect(-38, -32, 28, 12, 3);
+  ctx.fill();
+  ctx.fillStyle = "#1c1917";
+  ctx.font = "800 7.5px 'Be Vietnam Pro', system-ui, sans-serif";
+  ctx.textAlign = "center";
+  ctx.fillText("CSGT", -24, -23.5);
+
+  // Officer shadow
+  ctx.fillStyle = "rgba(8, 3, 12, 0.5)";
+  ctx.beginPath();
+  ctx.ellipse(6, 5, 11, 4.5, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Vietnamese CSGT uniform (distinctive warm mustard-gold/tan)
+  ctx.fillStyle = "#8a6220";
+  ctx.fillRect(2, -4, 4, 9);
+  ctx.fillRect(7, -4, 4, 9);
+
+  ctx.fillStyle = "#dfa83c";
+  ctx.beginPath();
+  ctx.roundRect(-2, -20, 16, 17, 5);
+  ctx.fill();
+  // Reflective neon-yellow traffic vest stripes
+  ctx.fillStyle = "#bef264";
+  ctx.fillRect(0, -14, 12, 2.5);
+  ctx.fillRect(4.5, -19, 3, 13);
+
+  // Head & peaked cap with red star badge
+  ctx.fillStyle = "#fde6cf";
+  ctx.beginPath();
+  ctx.arc(6, -27, 6.8, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = "#c9922c";
+  ctx.beginPath();
+  ctx.roundRect(-1, -34, 14, 5.5, 2.5);
+  ctx.fill();
+  ctx.fillStyle = "#1c1917";
+  ctx.fillRect(0, -30, 13, 2);
+  ctx.fillStyle = "#ef4444";
+  ctx.beginPath();
+  ctx.arc(6, -31.5, 1.7, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Waving arm + glowing red/white traffic baton (gậy chỉ huy)
+  ctx.save();
+  ctx.translate(13, -16);
+  ctx.rotate(-0.5 + wave);
+  ctx.strokeStyle = "#dfa83c";
+  ctx.lineWidth = 3.2;
+  ctx.lineCap = "round";
+  ctx.beginPath();
+  ctx.moveTo(0, 0);
+  ctx.lineTo(8, -6);
+  ctx.stroke();
+
+  // Red-white baton
+  ctx.strokeStyle = flashRed ? "#ff3b4f" : "#ffffff";
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(8, -6);
+  ctx.lineTo(17, -15);
+  ctx.stroke();
+
+  // Glowing tip
+  ctx.fillStyle = flashRed ? "rgba(255, 59, 79, 0.45)" : "rgba(251, 191, 36, 0.45)";
+  ctx.beginPath();
+  ctx.arc(17, -15, 6, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+
+  // Floating mini label
+  ctx.fillStyle = "#fde68a";
+  ctx.font = "700 8.5px 'Be Vietnam Pro', system-ui, sans-serif";
+  ctx.textAlign = "center";
+  ctx.fillText("HỎI THĂM!", 6, -40);
+  ctx.restore();
+}
+
+function drawBrokenCar(ctx: CanvasRenderingContext2D, obs: RoadObstacle, nowMs: number): void {
+  const hazardOn = Math.floor(nowMs / 320) % 2 === 0;
+  ctx.save();
+  ctx.translate(obs.x, obs.y);
+
+  // Ground shadow
+  ctx.fillStyle = "rgba(8, 3, 12, 0.55)";
+  ctx.beginPath();
+  ctx.ellipse(0, 12, 32, 8, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Red warning triangle behind the stalled car
+  ctx.strokeStyle = "#ef4444";
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(-40, -1);
+  ctx.lineTo(-46, 9);
+  ctx.lineTo(-34, 9);
+  ctx.closePath();
+  ctx.stroke();
+
+  // Car body
+  ctx.fillStyle = obs.color || "#64748b";
+  ctx.beginPath();
+  ctx.roundRect(-28, -12, 54, 22, 6);
+  ctx.fill();
+  // Cabin window
+  ctx.fillStyle = "rgba(186, 214, 232, 0.6)";
+  ctx.beginPath();
+  ctx.roundRect(-16, -19, 24, 11, 4);
+  ctx.fill();
+  // Popped-open hood (nắp capo bật lên!)
+  ctx.strokeStyle = obs.color || "#94a3b8";
+  ctx.lineWidth = 3.5;
+  ctx.lineCap = "round";
+  ctx.beginPath();
+  ctx.moveTo(10, -11);
+  ctx.lineTo(24, -22);
+  ctx.stroke();
+
+  // Wheels
+  ctx.fillStyle = "#120c14";
+  ctx.beginPath();
+  ctx.arc(-16, 10, 5, 0, Math.PI * 2);
+  ctx.arc(16, 10, 5, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Flashing hazard lights
+  ctx.fillStyle = hazardOn ? "#fbbf24" : "#78350f";
+  ctx.fillRect(-29, -8, 4, 5);
+  ctx.fillRect(-29, 1, 4, 5);
+  ctx.fillRect(24, -8, 4, 5);
+  ctx.fillRect(24, 1, 4, 5);
+
+  // Rising animated gray engine smoke puffs from open hood
+  for (let s = 0; s < 3; s += 1) {
+    const t = ((nowMs * 0.0009 + s * 0.33 + obs.x * 0.01) % 1);
+    const sx = 19 + Math.sin(t * 5 + s) * 5;
+    const sy = -14 - t * 24;
+    const r = 4 + t * 6;
+    ctx.fillStyle = `rgba(203, 213, 225, ${(1 - t) * 0.52})`;
+    ctx.beginPath();
+    ctx.arc(sx, sy, r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  ctx.fillStyle = "#fca5a5";
+  ctx.font = "700 8px 'Be Vietnam Pro', system-ui, sans-serif";
+  ctx.textAlign = "center";
+  ctx.fillText("CHẾT MÁY", -2, -26);
+  ctx.restore();
+}
+
+function drawConstructionBarrier(
+  ctx: CanvasRenderingContext2D,
+  obs: RoadObstacle,
+  nowMs: number
+): void {
+  const blink = Math.floor(nowMs / 380) % 2 === 0;
+  ctx.save();
+  ctx.translate(obs.x, obs.y);
+
+  // Shadow
+  ctx.fillStyle = "rgba(8, 3, 12, 0.5)";
+  ctx.beginPath();
+  ctx.ellipse(0, 9, 34, 7, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Barrier legs
+  ctx.fillStyle = "#334155";
+  ctx.fillRect(-24, -12, 4, 21);
+  ctx.fillRect(20, -12, 4, 21);
+
+  // Yellow-black hazard striped board
+  ctx.fillStyle = "#facc15";
+  ctx.beginPath();
+  ctx.roundRect(-30, -16, 60, 14, 3);
+  ctx.fill();
+
+  ctx.fillStyle = "#18181b";
+  for (let sx = -26; sx < 24; sx += 12) {
+    ctx.beginPath();
+    ctx.moveTo(sx, -16);
+    ctx.lineTo(sx + 6, -16);
+    ctx.lineTo(sx + 2, -2);
+    ctx.lineTo(sx - 4, -2);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  // Flashing amber beacon on top
+  ctx.fillStyle = blink ? "#fbbf24" : "#92400e";
+  ctx.beginPath();
+  ctx.arc(0, -20, 4.5, 0, Math.PI * 2);
+  ctx.fill();
+  if (blink) {
+    ctx.fillStyle = "rgba(251, 191, 36, 0.35)";
+    ctx.beginPath();
+    ctx.arc(0, -20, 11, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Side cones
+  drawTrafficCone(ctx, -35, 5);
+  drawTrafficCone(ctx, 35, 5);
+
+  ctx.fillStyle = "#fde047";
+  ctx.font = "700 8px 'Be Vietnam Pro', system-ui, sans-serif";
+  ctx.textAlign = "center";
+  ctx.fillText("THI CÔNG", 0, -29);
+  ctx.restore();
 }

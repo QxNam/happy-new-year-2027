@@ -74,6 +74,7 @@ export function FooterControls({
             onChange={(e) => onTrackChange(e.target.value as MusicTrack)}
             className="min-h-[40px] cursor-pointer rounded-lg border border-gold/35 bg-plum px-2.5 text-xs font-medium text-gold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ivory"
           >
+            <option value="mua-xuan-dau-tien">Mùa xuân đầu tiên</option>
             <option value="festive">Xuân rộn ràng</option>
             <option value="lullaby">Êm dịu</option>
           </select>

@@ -137,3 +137,19 @@ test("verifyPlazaPassword accepts ilovevietnam case-insensitively and rejects wr
   assert.equal(verifyPlazaPassword("wrong"), false);
   assert.equal(verifyPlazaPassword(""), false);
 });
+
+test("TrafficStore spawns Three Kingdoms hero cards, transforms player for 10s, and emits funny battle-cry chat", () => {
+  const store = new TrafficStore(makeRng(21));
+  const now = NEW_YEAR_2027_VN_MS - 300_000;
+  const joined = store.joinPlayer("tam-quoc", "hero1", "qxnam", "gold", "non-la", "car", now);
+  const heroCard = joined.snapshot.luckyItems.find((item) => item.kind.startsWith("hero_"));
+  assert.ok(heroCard, "should spawn at least one Three Kingdoms hero card");
+
+  const moveRes = store.movePlayer("tam-quoc", "hero1", heroCard.x, heroCard.y, 180, "right", now + 200);
+  assert.ok(moveRes);
+  const heroPickup = moveRes.pickups.find((p) => p.heroId);
+  assert.ok(heroPickup?.heroId, "picking up hero card should return heroId");
+  assert.equal(heroPickup.heroUntil, now + 200 + 10_000);
+  assert.ok(heroPickup.autoChat && heroPickup.autoChat.text.length > 0, "should emit funny hero chat");
+  assert.equal(moveRes.player.heroId, heroPickup.heroId);
+});

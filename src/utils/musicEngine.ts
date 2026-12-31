@@ -1,4 +1,6 @@
-export type MusicTrack = "festive" | "lullaby";
+export type MusicTrack = "mua-xuan-dau-tien" | "festive" | "lullaby";
+
+const MUA_XUAN_DAU_TIEN_URL = "/assets/aistudio/MU_A_XUA_N__A__U_TIE_N_0e358dde.mp3";
 
 interface NoteStep {
   melody?: number;
@@ -106,10 +108,40 @@ export class FestiveAudioEngine {
   private masterGain: GainNode | null = null;
   private noiseBuffer: AudioBuffer | null = null;
   private timerId: number | null = null;
+  private mp3Audio: HTMLAudioElement | null = null;
   private stepIndex = 0;
   private playing = false;
-  private track: MusicTrack = "festive";
+  private track: MusicTrack = "mua-xuan-dau-tien";
   private sfxEnabled = true;
+
+  private ensureMp3Audio(): HTMLAudioElement | null {
+    if (typeof window === "undefined" || typeof Audio === "undefined") return null;
+    if (!this.mp3Audio) {
+      const audio = new Audio(MUA_XUAN_DAU_TIEN_URL);
+      audio.loop = true;
+      audio.preload = "auto";
+      audio.volume = 0.65;
+      this.mp3Audio = audio;
+    }
+    return this.mp3Audio;
+  }
+
+  private async playMp3(): Promise<boolean> {
+    const audio = this.ensureMp3Audio();
+    if (!audio) return false;
+    try {
+      await audio.play();
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  private pauseMp3(): void {
+    if (this.mp3Audio) {
+      this.mp3Audio.pause();
+    }
+  }
 
   private ensureContext(): AudioContext | null {
     if (typeof window === "undefined") return null;
@@ -163,11 +195,31 @@ export class FestiveAudioEngine {
     this.stepIndex = 0;
     if (this.playing) {
       this.stopTimer();
-      this.startTimer();
+      this.pauseMp3();
+      if (this.track === "mua-xuan-dau-tien") {
+        void this.playMp3();
+      } else {
+        const ctx = this.ensureContext();
+        if (ctx) {
+          this.playStep();
+          this.startTimer();
+        }
+      }
     }
   }
 
   public async start(): Promise<boolean> {
+    if (this.playing) return true;
+
+    if (this.track === "mua-xuan-dau-tien") {
+      // Also wake AudioContext for firework SFX when supported.
+      this.ensureContext();
+      const ok = await this.playMp3();
+      if (!ok) return false;
+      this.playing = true;
+      return true;
+    }
+
     const ctx = this.ensureContext();
     if (!ctx) return false;
     try {
@@ -177,7 +229,6 @@ export class FestiveAudioEngine {
     } catch {
       return false;
     }
-    if (this.playing) return true;
     this.playing = true;
     this.playStep();
     this.startTimer();
@@ -187,10 +238,16 @@ export class FestiveAudioEngine {
   public stop(): void {
     this.playing = false;
     this.stopTimer();
+    this.pauseMp3();
   }
 
   public dispose(): void {
     this.stop();
+    if (this.mp3Audio) {
+      this.mp3Audio.removeAttribute("src");
+      this.mp3Audio.load();
+      this.mp3Audio = null;
+    }
     if (this.ctx) {
       this.ctx.close().catch(() => {});
       this.ctx = null;

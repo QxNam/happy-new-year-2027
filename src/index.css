@@ -42,8 +42,8 @@
 
 .scene-saigon {
   background-image:
-    linear-gradient(180deg, rgba(16, 9, 16, 0.68) 0%, rgba(16, 9, 16, 0.16) 28%, rgba(16, 9, 16, 0.18) 64%, rgba(16, 9, 16, 0.9) 100%),
-    url("/assets/aistudio/dem-giao-thua_5fe9ac6a.jpg");
+    linear-gradient(180deg, rgba(10, 8, 14, 0.44) 0%, rgba(10, 8, 14, 0.06) 24%, rgba(10, 8, 14, 0.06) 76%, rgba(10, 8, 14, 0.56) 100%),
+    url("/src/assets/images/saigon_night_sky_1798732433779.jpg");
   background-position: center bottom;
   background-size: cover;
   background-repeat: no-repeat;
@@ -51,8 +51,8 @@
 
 .scene-hanoi {
   background-image:
-    linear-gradient(180deg, rgba(16, 9, 16, 0.68) 0%, rgba(16, 9, 16, 0.16) 28%, rgba(16, 9, 16, 0.18) 64%, rgba(16, 9, 16, 0.9) 100%),
-    url("/assets/aistudio/ho-guom-giao-thua_d50754ad.jpg");
+    linear-gradient(180deg, rgba(10, 8, 14, 0.44) 0%, rgba(10, 8, 14, 0.06) 24%, rgba(10, 8, 14, 0.06) 76%, rgba(10, 8, 14, 0.56) 100%),
+    url("/src/assets/images/hanoi_night_sky_1798732433173.jpg");
   background-position: center bottom;
   background-size: cover;
   background-repeat: no-repeat;
@@ -60,21 +60,21 @@
 
 [data-ui-hidden="true"] .scene-saigon {
   background-image:
-    linear-gradient(180deg, rgba(16, 9, 16, 0.2) 0%, rgba(16, 9, 16, 0) 24%, rgba(16, 9, 16, 0) 76%, rgba(16, 9, 16, 0.22) 100%),
-    url("/assets/aistudio/dem-giao-thua_5fe9ac6a.jpg");
+    linear-gradient(180deg, rgba(10, 8, 14, 0.12) 0%, rgba(10, 8, 14, 0) 20%, rgba(10, 8, 14, 0) 84%, rgba(10, 8, 14, 0.14) 100%),
+    url("/src/assets/images/saigon_night_sky_1798732433779.jpg");
 }
 
 [data-ui-hidden="true"] .scene-hanoi {
   background-image:
-    linear-gradient(180deg, rgba(16, 9, 16, 0.2) 0%, rgba(16, 9, 16, 0) 24%, rgba(16, 9, 16, 0) 76%, rgba(16, 9, 16, 0.22) 100%),
-    url("/assets/aistudio/ho-guom-giao-thua_d50754ad.jpg");
+    linear-gradient(180deg, rgba(10, 8, 14, 0.12) 0%, rgba(10, 8, 14, 0) 20%, rgba(10, 8, 14, 0) 84%, rgba(10, 8, 14, 0.14) 100%),
+    url("/src/assets/images/hanoi_night_sky_1798732433173.jpg");
 }
 
 .scene-hanoi-party {
   bottom: clamp(185px, 40dvh, 340px);
   background-image:
-    linear-gradient(180deg, rgba(16, 9, 16, 0.62) 0%, rgba(16, 9, 16, 0.14) 32%, rgba(16, 9, 16, 0.08) 76%, rgba(16, 9, 16, 0.3) 100%),
-    url("/assets/aistudio/ho-guom-giao-thua_d50754ad.jpg");
+    linear-gradient(180deg, rgba(10, 8, 14, 0.45) 0%, rgba(10, 8, 14, 0.08) 32%, rgba(10, 8, 14, 0.04) 76%, rgba(10, 8, 14, 0.24) 100%),
+    url("/src/assets/images/hanoi_night_sky_1798732433173.jpg");
   background-position: center bottom;
   background-size: cover;
   background-repeat: no-repeat;

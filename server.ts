@@ -498,7 +498,15 @@ function attachPartyWebSocket(server: http.Server): void {
             x: picked.item.x,
             y: picked.item.y,
             kind: picked.item.kind,
+            heroId: picked.heroId ?? null,
+            heroUntil: picked.heroUntil,
           });
+          if (picked.autoChat) {
+            broadcastTrafficRoom(currentRoomId, {
+              type: "chat:new",
+              message: picked.autoChat,
+            });
+          }
           if (picked.newItem) {
             broadcastTrafficRoom(currentRoomId, {
               type: "lucky:spawned",

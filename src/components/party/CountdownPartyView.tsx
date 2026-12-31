@@ -2,6 +2,10 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ArrowLeft,
   Check,
+  Coffee,
+  Drum,
+  Flame,
+  Flower2,
   MessageCircle,
   Music,
   Send,
@@ -9,6 +13,7 @@ import {
   Sparkles,
   Timer,
   Users,
+  Wand2,
   X,
 } from "lucide-react";
 import {
@@ -33,11 +38,25 @@ import {
   computePlazaLayout,
   drawAvatar,
   drawFireworkOrb,
+  drawFloatingPopups,
   drawPickupEffect,
   drawPlazaBackdrop,
+  drawPlazaPetals,
+  drawPlazaShockwaves,
+  drawPlazaStation,
+  drawSkyLanterns,
+  findNearbyStation,
+  hitTestPlazaStation,
+  PLAZA_STATIONS,
   screenToWorld,
+  type FloatingPlazaPopup,
   type PickupEffect,
+  type PlazaPetal,
+  type PlazaShockwave,
+  type PlazaStationAnimState,
+  type PlazaStationId,
   type RenderPlayer,
+  type SkyLantern,
 } from "./partyDraw";
 
 interface CountdownPartyViewProps {
@@ -48,9 +67,126 @@ interface CountdownPartyViewProps {
   onJoinedChange?: (joined: boolean) => void;
   onExit: () => void;
   onPlayBurstSound?: (scale: number) => void;
+  onPlayPickupSound?: () => void;
+  onPlayCheerSound?: () => void;
 }
 
-const QUICK_PHRASES = ["Chúc mừng năm mới!", "Đẹp quá!", "Sắp giao thừa rồi!", "Cùng nhảy nào!"];
+interface MisaDrinkOption {
+  id: string;
+  name: string;
+  desc: string;
+  accent: string;
+}
+
+interface FortuneSlip {
+  code: string;
+  title: string;
+  tag: string;
+  blessing: string;
+  chatShare: string;
+}
+
+const QUICK_PHRASES = ["Chúc mừng năm mới!", "Đẹp quá!", "Cà phê MISA ngon tuyệt!", "Cùng nhảy nào!"];
+
+const MISA_DRINKS: readonly MisaDrinkOption[] = [
+  {
+    id: "caphe-trung",
+    name: "Cà phê trứng Hà Nội",
+    desc: "Béo mịn chuẩn phố cổ · +38% tốc độ",
+    accent: "#ffd166",
+  },
+  {
+    id: "caphe-sua",
+    name: "Cà phê sữa đá",
+    desc: "Đậm đà tỉnh táo · +38% tốc độ",
+    accent: "#f4b965",
+  },
+  {
+    id: "bac-xiu",
+    name: "Bạc xỉu nóng",
+    desc: "Ngọt dịu ấm tay · +38% tốc độ",
+    accent: "#ffe5b4",
+  },
+  {
+    id: "tra-dao",
+    name: "Trà đào cam sả",
+    desc: "Thanh mát khai xuân · +38% tốc độ",
+    accent: "#ff99b8",
+  },
+];
+
+const LANTERN_WISHES = [
+  "Bình an",
+  "Tài lộc",
+  "Đỗ đạt",
+  "Hạnh phúc",
+  "Sức khỏe",
+  "Vạn sự như ý",
+] as const;
+
+const FORTUNE_SLIPS: readonly FortuneSlip[] = [
+  {
+    code: "QUẺ SỐ 01",
+    title: "Đại Cát Khai Xuân",
+    tag: "Vạn sự hanh thông",
+    blessing: "Năm 2027 mở ra rực rỡ như pháo hoa Hồ Gươm. Việc khó tự hóa dễ, cơ hội lớn gõ cửa ngay đầu xuân!",
+    chatShare: "Vừa gieo được Quẻ Đại Cát Khai Xuân 2027! Chúc cả phòng vạn sự hanh thông!",
+  },
+  {
+    code: "QUẺ SỐ 06",
+    title: "Tài Lộc Gõ Cửa",
+    tag: "Tiền vào như nước",
+    blessing: "Ví luôn rủng rỉnh, dự án trôi chảy, thưởng Tết và lộc xuân 2027 nối đuôi nhau ghé thăm.",
+    chatShare: "Gieo trúng Quẻ Tài Lộc Gõ Cửa 2027! Chia lộc may mắn cho cả quảng trường!",
+  },
+  {
+    code: "QUẺ SỐ 08",
+    title: "Đào Hoa Rực Rỡ",
+    tag: "Tình duyên ngọt ngào",
+    blessing: "Người thương luôn kề bên, người độc thân sớm gặp chân ái ngay dưới ánh đèn xuân ấm áp.",
+    chatShare: "Hái được Quẻ Đào Hoa Rực Rỡ tại cây đào Hồ Gươm!",
+  },
+  {
+    code: "QUẺ SỐ 09",
+    title: "Thăng Tiến Vượt Bậc",
+    tag: "Công danh sáng lạn",
+    blessing: "Nỗ lực bền bỉ cuối cùng cũng đơm hoa kết trái. Năm mới tăng tốc mạnh mẽ, bước lên nấc thang mới.",
+    chatShare: "Xin được Quẻ Thăng Tiến Vượt Bậc 2027! Chúc mọi người cùng bứt phá!",
+  },
+  {
+    code: "QUẺ SỐ 12",
+    title: "Bình An Trọn Vẹn",
+    tag: "Gia đạo êm ấm",
+    blessing: "Sức khỏe dồi dào, tâm trí thảnh thơi, gia đình sum vầy tiếng cười suốt bốn mùa 2027.",
+    chatShare: "Nhận được Quẻ Bình An Trọn Vẹn — chúc mọi nhà năm mới an khang!",
+  },
+  {
+    code: "QUẺ SỐ 16",
+    title: "Quý Nhân Phù Trợ",
+    tag: "Đồng đội tuyệt vời",
+    blessing: "Đi đến đâu cũng gặp người tử tế sẵn lòng nâng đỡ, hợp tác ăn ý và mang lại nhiều niềm vui.",
+    chatShare: "Rút trúng Quẻ Quý Nhân Phù Trợ 2027 tại quảng trường giao thừa!",
+  },
+  {
+    code: "QUẺ SỐ 18",
+    title: "Du Hí Bốn Phương",
+    tag: "Trải nghiệm ngập tràn",
+    blessing: "Năm 2027 đầy ắp những chuyến đi đáng nhớ, đồ ăn ngon và khoảnh khắc cháy hết mình bên bạn bè.",
+    chatShare: "Gieo được Quẻ Du Hí Bốn Phương 2027 — chuẩn bị xách ba lô thôi!",
+  },
+  {
+    code: "QUẺ SỐ 27",
+    title: "Lộc Cà Phê MISA",
+    tag: "Tỉnh táo cả năm",
+    blessing: "Robot MISA phù hộ bạn cả năm 2027 tràn đầy năng lượng, deadline qua vèo vèo, niềm vui đong đầy!",
+    chatShare: "Trúng Quẻ Lộc Cà Phê MISA 2027! Qua quầy MISA làm một ly nào mọi người!",
+  },
+];
+
+const COFFEE_BUFF_DURATION_MS = 15_000;
+const SPARKLER_DURATION_MS = 18_000;
+const MISA_BREW_DURATION_MS = 1500;
+const CAFFEINE_SPEED_MULTIPLIER = 1.38;
 
 export function CountdownPartyView({
   engineRef,
@@ -60,6 +196,8 @@ export function CountdownPartyView({
   onJoinedChange,
   onExit,
   onPlayBurstSound,
+  onPlayPickupSound,
+  onPlayCheerSound,
 }: CountdownPartyViewProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
@@ -78,8 +216,39 @@ export function CountdownPartyView({
   const lastMoveEmitRef = useRef(0);
   const phaseRef = useRef<PartyPhase>("gathering");
   const serverOffsetRef = useRef(0);
+
+  // Plaza fun stations & live visual effects
+  const stationAnimRef = useRef<PlazaStationAnimState>({
+    misa: {
+      brewingDrink: null,
+      brewStartedAt: 0,
+      brewDurationMs: MISA_BREW_DURATION_MS,
+      lastServedDrink: null,
+      lastServedAt: 0,
+    },
+    drumHitAt: -9999,
+    treeShakeAt: -9999,
+    lanternLaunchAt: -9999,
+    sparklerPickAt: -9999,
+    hoveredStation: null,
+    nearbyStation: null,
+  });
+  const skyLanternsRef = useRef<SkyLantern[]>([]);
+  const lanternSeqRef = useRef(1);
+  const wishIdxRef = useRef(0);
+  const shockwavesRef = useRef<PlazaShockwave[]>([]);
+  const petalsRef = useRef<PlazaPetal[]>([]);
+  const popupsRef = useRef<FloatingPlazaPopup[]>([]);
+  const brewTimerRef = useRef<number | null>(null);
+  const coffeeUntilRef = useRef(0);
+  const sparklerUntilRef = useRef(0);
+
   const soundCbRef = useRef(onPlayBurstSound);
   soundCbRef.current = onPlayBurstSound;
+  const pickupSoundRef = useRef(onPlayPickupSound);
+  pickupSoundRef.current = onPlayPickupSound;
+  const cheerSoundRef = useRef(onPlayCheerSound);
+  cheerSoundRef.current = onPlayCheerSound;
 
   const [joined, setJoined] = useState(false);
   const [connecting, setConnecting] = useState(false);
@@ -98,6 +267,15 @@ export function CountdownPartyView({
   const [chatDrawerOpen, setChatDrawerOpen] = useState(false);
   const [inviteCopied, setInviteCopied] = useState(false);
 
+  // Interactive plaza activities UI state
+  const [activePanel, setActivePanel] = useState<"misa" | "fortune" | null>(null);
+  const [misaBrewingDrink, setMisaBrewingDrink] = useState<string | null>(null);
+  const [currentFortune, setCurrentFortune] = useState<FortuneSlip | null>(null);
+  const [coffeeBuffSec, setCoffeeBuffSec] = useState(0);
+  const [coffeeDrinkLabel, setCoffeeDrinkLabel] = useState<string | null>(null);
+  const [sparklerSec, setSparklerSec] = useState(0);
+  const [lanternCount, setLanternCount] = useState(0);
+
   const sendEvent = useCallback((event: PartyClientEvent) => {
     const ws = wsRef.current;
     if (ws && ws.readyState === WebSocket.OPEN) {
@@ -108,6 +286,202 @@ export function CountdownPartyView({
   const syncPlayerCount = useCallback(() => {
     setPlayerCount(playersRef.current.size);
   }, []);
+
+  const addPopup = useCallback((x: number, y: number, text: string, color = "#ffda9a") => {
+    popupsRef.current.push({
+      x,
+      y,
+      text,
+      color,
+      startedAt: performance.now(),
+      durationMs: 1850,
+    });
+  }, []);
+
+  const walkToStation = useCallback((stationId: PlazaStationId) => {
+    const station = PLAZA_STATIONS.find((s) => s.id === stationId);
+    if (!station) return;
+    targetPosRef.current = clampPlazaPosition(station.x, station.y + 42);
+  }, []);
+
+  const launchSkyLantern = useCallback(
+    (wishOverride?: string) => {
+      const canvas = canvasRef.current;
+      const now = performance.now();
+      const width = canvas ? canvas.getBoundingClientRect().width : window.innerWidth;
+      const height = canvas ? canvas.getBoundingClientRect().height : window.innerHeight;
+      const layout = computePlazaLayout(width, height);
+      const station = PLAZA_STATIONS.find((s) => s.id === "sky_lantern")!;
+      const screenX = layout.offsetX + station.x * layout.scaleX + (Math.random() - 0.5) * 44;
+      const screenY = layout.offsetY + (station.y - 30) * layout.scaleY;
+
+      const wish = wishOverride ?? LANTERN_WISHES[wishIdxRef.current % LANTERN_WISHES.length];
+      wishIdxRef.current += 1;
+
+      skyLanternsRef.current.push({
+        id: lanternSeqRef.current++,
+        screenX,
+        screenY,
+        vy: 30 + Math.random() * 14,
+        drift: (Math.random() - 0.5) * 9,
+        scale: 0.92 + Math.random() * 0.28,
+        swayPhase: Math.random() * Math.PI * 2,
+        wish,
+        bornAt: now,
+      });
+      if (skyLanternsRef.current.length > 28) {
+        skyLanternsRef.current.shift();
+      }
+
+      stationAnimRef.current.lanternLaunchAt = now;
+      setLanternCount((c) => c + 1);
+      addPopup(station.x, station.y - 12, `🏮 Đèn trời: ${wish}`, "#ffd28a");
+      pickupSoundRef.current?.();
+    },
+    [addPopup]
+  );
+
+  const strikeFestivalDrum = useCallback(() => {
+    const now = performance.now();
+    const station = PLAZA_STATIONS.find((s) => s.id === "festival_drum")!;
+    stationAnimRef.current.drumHitAt = now;
+    shockwavesRef.current.push(
+      {
+        x: station.x,
+        y: station.y + 6,
+        color: "#ffd685",
+        startedAt: now,
+        durationMs: 950,
+        maxRadius: 210,
+      },
+      {
+        x: station.x,
+        y: station.y + 6,
+        color: "#ff7ba9",
+        startedAt: now + 90,
+        durationMs: 850,
+        maxRadius: 150,
+      }
+    );
+    addPopup(station.x, station.y - 18, "🥁 TÙNG! TÙNG! KHAI XUÂN!", "#ffe39f");
+    engineRef.current?.launchColoredBurst(
+      0.24 + Math.random() * 0.52,
+      0.16 + Math.random() * 0.16,
+      "#ffd685",
+      1.15
+    );
+    soundCbRef.current?.(0.95);
+  }, [addPopup, engineRef]);
+
+  const equipSparkler = useCallback(() => {
+    const now = performance.now();
+    const station = PLAZA_STATIONS.find((s) => s.id === "sparkler_box")!;
+    stationAnimRef.current.sparklerPickAt = now;
+    sparklerUntilRef.current = now + SPARKLER_DURATION_MS;
+    const self = selfIdRef.current ? playersRef.current.get(selfIdRef.current) : undefined;
+    if (self) {
+      self.sparklerUntil = sparklerUntilRef.current;
+    }
+    setSparklerSec(Math.ceil(SPARKLER_DURATION_MS / 1000));
+    addPopup(station.x, station.y - 14, "✨ Cầm pháo bông lấp lánh!", "#ffb2d6");
+    pickupSoundRef.current?.();
+  }, [addPopup]);
+
+  const drawFortune = useCallback(() => {
+    const now = performance.now();
+    const station = PLAZA_STATIONS.find((s) => s.id === "fortune_tree")!;
+    stationAnimRef.current.treeShakeAt = now;
+
+    // Burst drifting Hanoi peach blossom petals
+    const palette = ["#ff8ab3", "#ffa8c7", "#ffd2e2", "#ffda9a"];
+    for (let i = 0; i < 20; i += 1) {
+      petalsRef.current.push({
+        x: station.x + (Math.random() - 0.5) * 90,
+        y: station.y - 45 - Math.random() * 45,
+        vx: (Math.random() - 0.5) * 65,
+        vy: 18 + Math.random() * 34,
+        rot: Math.random() * Math.PI * 2,
+        vrot: (Math.random() - 0.5) * 4.5,
+        size: 3.5 + Math.random() * 3,
+        color: palette[i % palette.length],
+        bornAt: now,
+        lifeMs: 1700 + Math.random() * 900,
+      });
+    }
+
+    const pick = FORTUNE_SLIPS[Math.floor(Math.random() * FORTUNE_SLIPS.length)];
+    setCurrentFortune(pick);
+    setActivePanel("fortune");
+    addPopup(station.x, station.y - 26, `🌸 ${pick.title}`, "#ffb4cf");
+    cheerSoundRef.current?.();
+  }, [addPopup]);
+
+  const orderMisaDrink = useCallback(
+    (drink: MisaDrinkOption) => {
+      if (misaBrewingDrink) return;
+      const now = performance.now();
+      const station = PLAZA_STATIONS.find((s) => s.id === "misa_cafe")!;
+      walkToStation("misa_cafe");
+
+      stationAnimRef.current.misa.brewingDrink = drink.name;
+      stationAnimRef.current.misa.brewStartedAt = now;
+      stationAnimRef.current.misa.brewDurationMs = MISA_BREW_DURATION_MS;
+      setMisaBrewingDrink(drink.name);
+      pickupSoundRef.current?.();
+
+      if (brewTimerRef.current !== null) {
+        window.clearTimeout(brewTimerRef.current);
+      }
+
+      brewTimerRef.current = window.setTimeout(() => {
+        if (unmountedRef.current) return;
+        const doneAt = performance.now();
+        stationAnimRef.current.misa.brewingDrink = null;
+        stationAnimRef.current.misa.lastServedDrink = drink.name;
+        stationAnimRef.current.misa.lastServedAt = doneAt;
+        setMisaBrewingDrink(null);
+
+        coffeeUntilRef.current = doneAt + COFFEE_BUFF_DURATION_MS;
+        const self = selfIdRef.current ? playersRef.current.get(selfIdRef.current) : undefined;
+        if (self) {
+          self.coffeeDrink = drink.name;
+          self.coffeeUntil = coffeeUntilRef.current;
+        }
+        setCoffeeDrinkLabel(drink.name);
+        setCoffeeBuffSec(Math.ceil(COFFEE_BUFF_DURATION_MS / 1000));
+        setActivePanel(null);
+        addPopup(station.x, station.y - 20, `☕ MISA mời ${drink.name}! (+38% tốc độ)`, "#67e8f9");
+        cheerSoundRef.current?.();
+      }, MISA_BREW_DURATION_MS);
+    },
+    [addPopup, misaBrewingDrink, walkToStation]
+  );
+
+  const triggerStationAction = useCallback(
+    (stationId: PlazaStationId) => {
+      walkToStation(stationId);
+      if (stationId === "misa_cafe") {
+        setActivePanel((prev) => (prev === "misa" ? null : "misa"));
+        return;
+      }
+      if (stationId === "festival_drum") {
+        strikeFestivalDrum();
+        return;
+      }
+      if (stationId === "sky_lantern") {
+        launchSkyLantern();
+        return;
+      }
+      if (stationId === "sparkler_box") {
+        equipSparkler();
+        return;
+      }
+      if (stationId === "fortune_tree") {
+        drawFortune();
+      }
+    },
+    [drawFortune, equipSparkler, launchSkyLantern, strikeFestivalDrum, walkToStation]
+  );
 
   const handleServerEvent = useCallback(
     (event: PartyServerEvent) => {
@@ -146,7 +520,6 @@ export function CountdownPartyView({
       }
 
       if (event.type === "player:joined") {
-        // Idempotent guard
         if (!playersRef.current.has(event.player.id)) {
           playersRef.current.set(event.player.id, {
             ...event.player,
@@ -352,7 +725,7 @@ export function CountdownPartyView({
     connectWebSocket(autoJoinProfile);
   }, [autoJoinProfile, connectWebSocket]);
 
-  // Cleanup socket on unmount
+  // Cleanup socket & timers on unmount
   useEffect(() => {
     unmountedRef.current = false;
     return () => {
@@ -360,6 +733,9 @@ export function CountdownPartyView({
       onJoinedChange?.(false);
       if (reconnectTimerRef.current !== null) {
         window.clearTimeout(reconnectTimerRef.current);
+      }
+      if (brewTimerRef.current !== null) {
+        window.clearTimeout(brewTimerRef.current);
       }
       if (wsRef.current) {
         wsRef.current.onclose = null;
@@ -373,6 +749,63 @@ export function CountdownPartyView({
   useEffect(() => {
     onJoinedChange?.(joined);
   }, [joined, onJoinedChange]);
+
+  // Seed a few serene ambient sky lanterns over Hồ Gươm when entering the plaza
+  useEffect(() => {
+    if (!joined) return;
+    const now = performance.now();
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    skyLanternsRef.current = [
+      {
+        id: lanternSeqRef.current++,
+        screenX: w * 0.24,
+        screenY: h * 0.36,
+        vy: 14,
+        drift: 4,
+        scale: 0.72,
+        swayPhase: 0.4,
+        wish: "An khang",
+        bornAt: now - 3000,
+      },
+      {
+        id: lanternSeqRef.current++,
+        screenX: w * 0.68,
+        screenY: h * 0.28,
+        vy: 16,
+        drift: -3,
+        scale: 0.66,
+        swayPhase: 2.1,
+        wish: "2027",
+        bornAt: now - 2500,
+      },
+      {
+        id: lanternSeqRef.current++,
+        screenX: w * 0.48,
+        screenY: h * 0.44,
+        vy: 18,
+        drift: 2,
+        scale: 0.78,
+        swayPhase: 4.3,
+        wish: "Bình an",
+        bornAt: now - 1500,
+      },
+    ];
+  }, [joined]);
+
+  // Buff countdown HUD ticker (MISA caffeine boost + handheld sparkler)
+  useEffect(() => {
+    if (!joined) return;
+    const timer = window.setInterval(() => {
+      const now = performance.now();
+      const cRem = Math.max(0, Math.ceil((coffeeUntilRef.current - now) / 1000));
+      const sRem = Math.max(0, Math.ceil((sparklerUntilRef.current - now) / 1000));
+      setCoffeeBuffSec(cRem);
+      if (cRem === 0) setCoffeeDrinkLabel(null);
+      setSparklerSec(sRem);
+    }, 300);
+    return () => window.clearInterval(timer);
+  }, [joined]);
 
   // Countdown tick display synced to server clock
   useEffect(() => {
@@ -390,7 +823,7 @@ export function CountdownPartyView({
     return () => window.clearInterval(timer);
   }, [phase, countdownEndsAt]);
 
-  // Keyboard movement & dance shortcut
+  // Keyboard movement, dance & Esc close panel
   useEffect(() => {
     if (!joined) return;
     const isTypingTarget = (el: EventTarget | null) => {
@@ -400,6 +833,10 @@ export function CountdownPartyView({
     };
 
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setActivePanel(null);
+        return;
+      }
       if (isTypingTarget(e.target)) return;
       const key = e.key.toLowerCase();
       if (["arrowup", "arrowdown", "arrowleft", "arrowright", "w", "a", "s", "d"].includes(key)) {
@@ -461,9 +898,14 @@ export function CountdownPartyView({
 
       const selfId = selfIdRef.current;
       const self = selfId ? playersRef.current.get(selfId) : undefined;
+      const hasCoffeeBoost = now < coffeeUntilRef.current;
+      const moveSpeed = hasCoffeeBoost ? PLAYER_SPEED * CAFFEINE_SPEED_MULTIPLIER : PLAYER_SPEED;
 
       // Update local player movement from keyboard or click-target
       if (self) {
+        self.coffeeUntil = coffeeUntilRef.current;
+        self.sparklerUntil = sparklerUntilRef.current;
+
         let vx = 0;
         let vy = 0;
         const keys = keysRef.current;
@@ -476,8 +918,8 @@ export function CountdownPartyView({
         if (vx !== 0 || vy !== 0) {
           const mag = Math.hypot(vx, vy);
           const next = clampPlazaPosition(
-            self.x + (vx / mag) * PLAYER_SPEED * dt,
-            self.y + (vy / mag) * PLAYER_SPEED * dt
+            self.x + (vx / mag) * moveSpeed * dt,
+            self.y + (vy / mag) * moveSpeed * dt
           );
           if (Math.abs(next.x - self.x) > 0.2) self.facing = next.x > self.x ? "right" : "left";
           self.x = next.x;
@@ -492,7 +934,7 @@ export function CountdownPartyView({
           if (dist < 6) {
             targetPosRef.current = null;
           } else {
-            const step = Math.min(dist, PLAYER_SPEED * dt);
+            const step = Math.min(dist, moveSpeed * dt);
             const next = clampPlazaPosition(
               self.x + (dx / dist) * step,
               self.y + (dy / dist) * step
@@ -506,6 +948,7 @@ export function CountdownPartyView({
           }
         }
         self.moving = moved;
+        stationAnimRef.current.nearbyStation = findNearbyStation(self.x, self.y);
 
         if (moved && now - lastMoveEmitRef.current > 65) {
           lastMoveEmitRef.current = now;
@@ -525,9 +968,36 @@ export function CountdownPartyView({
         p.renderY += dy * factor;
       }
 
+      // Update floating sky lanterns rising into the Hanoi night sky
+      for (const lantern of skyLanternsRef.current) {
+        lantern.screenY -= lantern.vy * dt;
+        lantern.screenX += lantern.drift * dt;
+      }
+      skyLanternsRef.current = skyLanternsRef.current.filter((l) => l.screenY > -55);
+
+      // Update drifting peach blossom petals
+      for (const pt of petalsRef.current) {
+        pt.x += pt.vx * dt;
+        pt.y += pt.vy * dt;
+        pt.vx += Math.sin(now * 0.004 + pt.rot) * 14 * dt;
+        pt.rot += pt.vrot * dt;
+      }
+      petalsRef.current = petalsRef.current.filter((pt) => now - pt.bornAt < pt.lifeMs);
+
       ctx.clearRect(0, 0, width, height);
       const layout = computePlazaLayout(width, height);
+
+      // Sky lanterns float gracefully over Hồ Gươm above the parapet
+      drawSkyLanterns(ctx, skyLanternsRef.current, now);
+
+      // Stone promenade & string lights
       drawPlazaBackdrop(ctx, width, height, layout, now, phaseRef.current === "finale");
+
+      // Drum shockwaves on the stone deck
+      shockwavesRef.current = shockwavesRef.current.filter(
+        (w) => now - w.startedAt < w.durationMs
+      );
+      drawPlazaShockwaves(ctx, shockwavesRef.current, layout, now);
 
       // Draw click target marker
       if (targetPosRef.current) {
@@ -545,19 +1015,40 @@ export function CountdownPartyView({
         drawFireworkOrb(ctx, orb, layout, now);
       }
 
-      // Depth-sort avatars by Y coordinate so closer ones stand in front
-      const sortedPlayers = Array.from(playersRef.current.values()).sort(
-        (a, b) => a.renderY - b.renderY
-      );
-      for (const p of sortedPlayers) {
-        drawAvatar(ctx, p, p.id === selfId, layout, now);
+      // Depth-sort plaza stations and avatars together by Y coordinate
+      type Drawable =
+        | { kind: "station"; y: number; station: (typeof PLAZA_STATIONS)[number] }
+        | { kind: "player"; y: number; player: RenderPlayer };
+
+      const drawables: Drawable[] = [];
+      for (const station of PLAZA_STATIONS) {
+        drawables.push({ kind: "station", y: station.y, station });
       }
+      for (const player of playersRef.current.values()) {
+        drawables.push({ kind: "player", y: player.renderY, player });
+      }
+      drawables.sort((a, b) => a.y - b.y);
+
+      for (const item of drawables) {
+        if (item.kind === "station") {
+          drawPlazaStation(ctx, item.station, layout, now, stationAnimRef.current);
+        } else {
+          drawAvatar(ctx, item.player, item.player.id === selfId, layout, now);
+        }
+      }
+
+      // Drifting peach petals
+      drawPlazaPetals(ctx, petalsRef.current, layout, now);
 
       // Pickup pop animations
       pickupsRef.current = pickupsRef.current.filter((e) => now - e.startedAt < 550);
       for (const eff of pickupsRef.current) {
         drawPickupEffect(ctx, eff, layout, now);
       }
+
+      // Floating station activity popups
+      popupsRef.current = popupsRef.current.filter((p) => now - p.startedAt < p.durationMs);
+      drawFloatingPopups(ctx, popupsRef.current, layout, now);
 
       rafId = requestAnimationFrame(frame);
     };
@@ -568,6 +1059,19 @@ export function CountdownPartyView({
       ro.disconnect();
     };
   }, [joined, sendEvent]);
+
+  const handleCanvasPointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const rect = canvas.getBoundingClientRect();
+    const layout = computePlazaLayout(rect.width, rect.height);
+    if (e.clientY - rect.top < layout.offsetY) {
+      stationAnimRef.current.hoveredStation = null;
+      return;
+    }
+    const world = screenToWorld(e.clientX, e.clientY, rect, layout);
+    stationAnimRef.current.hoveredStation = hitTestPlazaStation(world.x, world.y);
+  };
 
   const handleCanvasPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const canvas = canvasRef.current;
@@ -583,6 +1087,12 @@ export function CountdownPartyView({
       return;
     }
     const world = screenToWorld(e.clientX, e.clientY, rect, layout);
+    const hitStation = hitTestPlazaStation(world.x, world.y);
+    if (hitStation) {
+      triggerStationAction(hitStation);
+      return;
+    }
+    setActivePanel(null);
     targetPosRef.current = clampPlazaPosition(world.x, world.y);
   };
 
@@ -643,6 +1153,7 @@ export function CountdownPartyView({
         ref={canvasRef}
         data-testid="party-plaza-canvas"
         onPointerDown={handleCanvasPointerDown}
+        onPointerMove={handleCanvasPointerMove}
         className="absolute inset-0 z-0 h-full w-full cursor-pointer touch-none"
       />
 
@@ -668,8 +1179,23 @@ export function CountdownPartyView({
           </div>
         </div>
 
-        {/* Shared fireworks goal progress */}
-        <div className="flex items-center gap-2.5">
+        {/* Active fun buff pills + shared fireworks goal */}
+        <div className="flex items-center gap-2">
+          {coffeeBuffSec > 0 && (
+            <span className="hidden items-center gap-1 rounded-full border border-[#67e8f9]/45 bg-[#122636]/90 px-2.5 py-1 text-[11px] font-semibold text-[#8bf0ff] md:inline-flex">
+              <Coffee className="h-3.5 w-3.5" aria-hidden="true" />
+              <span className="tabular-nums">
+                {coffeeDrinkLabel ?? "MISA"} · {coffeeBuffSec}s
+              </span>
+            </span>
+          )}
+          {sparklerSec > 0 && (
+            <span className="hidden items-center gap-1 rounded-full border border-[#ff9cc2]/45 bg-[#33162b]/90 px-2.5 py-1 text-[11px] font-semibold text-[#ffb8d6] md:inline-flex">
+              <Wand2 className="h-3.5 w-3.5" aria-hidden="true" />
+              <span className="tabular-nums">Pháo bông · {sparklerSec}s</span>
+            </span>
+          )}
+
           <div className="flex items-center gap-2 text-xs text-ivory">
             <Sparkles className="h-4 w-4 text-gold" aria-hidden="true" />
             <span className="font-semibold tabular-nums">
@@ -758,11 +1284,118 @@ export function CountdownPartyView({
         )}
       </div>
 
+      {/* MISA Coffee Robot Menu Popover */}
+      {activePanel === "misa" && (
+        <section
+          aria-label="Quầy robot pha cà phê MISA"
+          className="fixed left-3 bottom-[154px] z-30 w-[min(340px,calc(100%-24px))] animate-wish-appear rounded-2xl border border-[#67e8f9]/45 bg-[#1b0f1e]/95 p-4 shadow-[0_18px_55px_rgba(6,3,10,0.82)] backdrop-blur-md sm:left-6 sm:bottom-[124px]"
+        >
+          <div className="mb-3 flex items-start justify-between gap-2 border-b border-gold/20 pb-2.5">
+            <div>
+              <div className="flex items-center gap-1.5">
+                <Coffee className="h-4 w-4 text-[#67e8f9]" aria-hidden="true" />
+                <h3 className="m-0 text-sm font-bold text-ivory">Robot Pha Cà Phê MISA</h3>
+              </div>
+              <p className="mt-0.5 mb-0 text-[11px] text-muted">
+                Phục vụ miễn phí đêm giao thừa · Uống vào chạy nhanh hơn!
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setActivePanel(null)}
+              aria-label="Đóng quầy MISA"
+              className="grid h-7 w-7 shrink-0 place-items-center rounded-lg text-muted hover:text-ivory cursor-pointer"
+            >
+              <X className="h-4 w-4" aria-hidden="true" />
+            </button>
+          </div>
+
+          <div className="grid gap-2">
+            {MISA_DRINKS.map((drink) => {
+              const brewingThis = misaBrewingDrink === drink.name;
+              return (
+                <button
+                  key={drink.id}
+                  type="button"
+                  disabled={Boolean(misaBrewingDrink)}
+                  onClick={() => orderMisaDrink(drink)}
+                  className="flex items-center justify-between gap-3 rounded-xl border border-gold/25 bg-[#291628]/90 px-3 py-2.5 text-left transition-colors hover:border-[#67e8f9]/65 hover:bg-[#341d34] disabled:opacity-65 cursor-pointer"
+                >
+                  <div className="min-w-0">
+                    <p className="m-0 text-xs font-semibold text-ivory">{drink.name}</p>
+                    <p className="mt-0.5 mb-0 text-[11px] text-muted">{drink.desc}</p>
+                  </div>
+                  <span
+                    className="shrink-0 rounded-full px-2.5 py-1 text-[11px] font-bold text-[#24131c]"
+                    style={{ backgroundColor: brewingThis ? "#67e8f9" : drink.accent }}
+                  >
+                    {brewingThis ? "Đang pha…" : "Gọi món"}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
+      {/* Peach Blossom Fortune Slip Card */}
+      {activePanel === "fortune" && currentFortune && (
+        <section
+          aria-label="Quẻ xuân 2027"
+          className="fixed right-3 bottom-[154px] z-30 w-[min(340px,calc(100%-24px))] animate-wish-appear rounded-2xl border border-[#ff9cc2]/50 bg-[#22101f]/96 p-4 shadow-[0_18px_55px_rgba(6,3,10,0.82)] backdrop-blur-md sm:right-6 sm:bottom-[124px]"
+        >
+          <div className="mb-2 flex items-start justify-between gap-2">
+            <div>
+              <p className="m-0 text-[10px] font-bold tracking-[0.16em] text-[#ff9cc2]">
+                {currentFortune.code} · {currentFortune.tag.toUpperCase()}
+              </p>
+              <h3 className="mt-0.5 mb-0 font-display text-xl font-bold text-gold">
+                {currentFortune.title}
+              </h3>
+            </div>
+            <button
+              type="button"
+              onClick={() => setActivePanel(null)}
+              aria-label="Đóng quẻ xuân"
+              className="grid h-7 w-7 shrink-0 place-items-center rounded-lg text-muted hover:text-ivory cursor-pointer"
+            >
+              <X className="h-4 w-4" aria-hidden="true" />
+            </button>
+          </div>
+
+          <p className="mt-1 mb-3 text-xs leading-relaxed text-ivory/90">
+            {currentFortune.blessing}
+          </p>
+
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={drawFortune}
+              className="inline-flex min-h-[36px] flex-1 items-center justify-center gap-1.5 rounded-full border border-gold/40 bg-[#321b30] px-3 text-xs font-semibold text-gold hover:bg-[#41233f] cursor-pointer"
+            >
+              <Flower2 className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Gieo quẻ khác</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                sendEvent({ type: "chat", text: currentFortune.chatShare.slice(0, MAX_CHAT_LENGTH) });
+                setActivePanel(null);
+              }}
+              className="inline-flex min-h-[36px] flex-1 items-center justify-center gap-1.5 rounded-full border border-[#ffe3ab] bg-gradient-to-br from-[#ffe5b4] to-[#f4b965] px-3 text-xs font-semibold text-[#2d1720] cursor-pointer"
+            >
+              <Send className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Khoe cả phòng</span>
+            </button>
+          </div>
+        </section>
+      )}
+
       {/* Collapsible chat history drawer */}
       {chatDrawerOpen && (
         <aside
           aria-label="Lịch sử trò chuyện phòng"
-          className="fixed right-3 bottom-[118px] z-30 flex max-h-[260px] w-[min(320px,calc(100%-24px))] flex-col rounded-2xl border border-gold/35 bg-[#1e101d]/94 p-3 shadow-[0_16px_50px_rgba(8,4,10,0.78)] sm:right-6 sm:bottom-[86px]"
+          className="fixed right-3 bottom-[154px] z-30 flex max-h-[250px] w-[min(320px,calc(100%-24px))] flex-col rounded-2xl border border-gold/35 bg-[#1e101d]/94 p-3 shadow-[0_16px_50px_rgba(8,4,10,0.78)] sm:right-6 sm:bottom-[124px]"
         >
           <div className="mb-2 flex items-center justify-between border-b border-gold/20 pb-1.5">
             <span className="text-xs font-semibold text-gold">Trò chuyện ({messages.length})</span>
@@ -789,69 +1422,137 @@ export function CountdownPartyView({
         </aside>
       )}
 
-      {/* Bottom control dock */}
-      <footer className="relative z-20 flex flex-col gap-2 border-t border-gold/25 bg-[#190d19]/88 px-3 py-2.5 sm:flex-row sm:items-center sm:justify-between sm:px-6">
-        <form onSubmit={handleSendChat} className="flex min-w-0 flex-1 items-center gap-2">
-          <label htmlFor="party-chat-input" className="sr-only">
-            Nhắn tin cho mọi người trong phòng
-          </label>
-          <input
-            id="party-chat-input"
-            type="text"
-            maxLength={MAX_CHAT_LENGTH}
-            value={chatInput}
-            onChange={(e) => setChatInput(e.target.value)}
-            placeholder="Trò chuyện cùng mọi người…"
-            className="min-h-[42px] min-w-0 flex-1 rounded-full border border-gold/30 bg-[#120a13] px-4 text-sm text-ivory placeholder:text-muted/60 focus-visible:outline-2 focus-visible:outline-gold"
-          />
-          <button
-            type="submit"
-            aria-label="Gửi tin nhắn"
-            className="grid h-[42px] w-[42px] shrink-0 place-items-center rounded-full border border-gold/45 bg-gold text-[#2d1720] cursor-pointer focus-visible:outline-2 focus-visible:outline-ivory"
-          >
-            <Send className="h-4 w-4" aria-hidden="true" />
-          </button>
-        </form>
-
-        <div className="flex flex-wrap items-center justify-between gap-2 sm:justify-end">
-          <div className="hidden items-center gap-1.5 lg:flex">
-            {QUICK_PHRASES.map((phrase) => (
-              <button
-                key={phrase}
-                type="button"
-                onClick={() => sendEvent({ type: "chat", text: phrase })}
-                className="min-h-[34px] whitespace-nowrap rounded-full border border-gold/25 bg-[#2a1728] px-3 text-[11px] font-medium text-ivory/90 hover:border-gold/50 cursor-pointer focus-visible:outline-2 focus-visible:outline-ivory"
-              >
-                {phrase}
-              </button>
-            ))}
-          </div>
-
+      {/* Bottom area: Quick Plaza Activities Strip + Chat/Dance Control Dock */}
+      <div className="relative z-20 flex flex-col">
+        {/* Compact Plaza Activities Bar */}
+        <div className="flex items-center justify-center gap-1.5 overflow-x-auto border-t border-gold/18 bg-[#160b16]/76 px-3 py-1.5 backdrop-blur-sm sm:gap-2 sm:px-6">
           <button
             type="button"
-            aria-pressed={dancing}
-            onClick={handleToggleDance}
-            className={`inline-flex min-h-[42px] items-center gap-1.5 whitespace-nowrap rounded-full border px-4 text-xs font-semibold transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-ivory ${
-              dancing
-                ? "border-gold bg-gold text-[#2d1720]"
-                : "border-gold/40 bg-[#2a1728] text-gold hover:bg-[#3a2037]"
+            onClick={() => triggerStationAction("misa_cafe")}
+            className={`inline-flex min-h-[34px] shrink-0 items-center gap-1.5 rounded-full border px-3 text-[11.5px] font-semibold transition-colors cursor-pointer ${
+              activePanel === "misa" || coffeeBuffSec > 0
+                ? "border-[#67e8f9] bg-[#163144] text-[#9ff4ff]"
+                : "border-gold/30 bg-[#271526]/90 text-ivory hover:border-[#67e8f9]/65"
             }`}
           >
-            <Music className="h-4 w-4" aria-hidden="true" />
-            <span>{dancing ? "Đang nhảy" : "Nhảy múa"}</span>
+            <Coffee className="h-3.5 w-3.5 text-[#67e8f9]" aria-hidden="true" />
+            <span>{misaBrewingDrink ? "MISA đang pha…" : "Cà phê MISA"}</span>
           </button>
 
           <button
             type="button"
-            aria-expanded={chatDrawerOpen}
-            onClick={() => setChatDrawerOpen((v) => !v)}
-            className="inline-flex min-h-[42px] items-center gap-1.5 whitespace-nowrap rounded-full border border-gold/35 bg-[#2a1728] px-3.5 text-xs font-medium text-ivory/90 hover:bg-[#3a2037] cursor-pointer focus-visible:outline-2 focus-visible:outline-ivory"
+            onClick={() => triggerStationAction("festival_drum")}
+            className="inline-flex min-h-[34px] shrink-0 items-center gap-1.5 rounded-full border border-gold/30 bg-[#271526]/90 px-3 text-[11.5px] font-semibold text-ivory transition-colors hover:border-gold/70 hover:bg-[#361d34] cursor-pointer"
           >
-            <MessageCircle className="h-4 w-4 text-gold" aria-hidden="true" />
-            <span className="tabular-nums">{messages.length}</span>
+            <Drum className="h-3.5 w-3.5 text-[#ffd166]" aria-hidden="true" />
+            <span>Gõ trống hội</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => triggerStationAction("sky_lantern")}
+            className="inline-flex min-h-[34px] shrink-0 items-center gap-1.5 rounded-full border border-gold/30 bg-[#271526]/90 px-3 text-[11.5px] font-semibold text-ivory transition-colors hover:border-[#ffae54]/80 hover:bg-[#361d34] cursor-pointer"
+          >
+            <Flame className="h-3.5 w-3.5 text-[#ffae54]" aria-hidden="true" />
+            <span>
+              Thả đèn trời{lanternCount > 0 ? ` (${lanternCount})` : ""}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => triggerStationAction("sparkler_box")}
+            className={`inline-flex min-h-[34px] shrink-0 items-center gap-1.5 rounded-full border px-3 text-[11.5px] font-semibold transition-colors cursor-pointer ${
+              sparklerSec > 0
+                ? "border-[#ff9cc2] bg-[#3b1830] text-[#ffc4dd]"
+                : "border-gold/30 bg-[#271526]/90 text-ivory hover:border-[#ff9cc2]/70"
+            }`}
+          >
+            <Wand2 className="h-3.5 w-3.5 text-[#ff9cc2]" aria-hidden="true" />
+            <span>{sparklerSec > 0 ? `Pháo bông (${sparklerSec}s)` : "Pháo bông"}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => triggerStationAction("fortune_tree")}
+            className={`inline-flex min-h-[34px] shrink-0 items-center gap-1.5 rounded-full border px-3 text-[11.5px] font-semibold transition-colors cursor-pointer ${
+              activePanel === "fortune"
+                ? "border-[#ff8ab3] bg-[#3b182c] text-[#ffd1e1]"
+                : "border-gold/30 bg-[#271526]/90 text-ivory hover:border-[#ff8ab3]/70"
+            }`}
+          >
+            <Flower2 className="h-3.5 w-3.5 text-[#ff8ab3]" aria-hidden="true" />
+            <span>Xin quẻ 2027</span>
           </button>
         </div>
-      </footer>
+
+        {/* Bottom control dock */}
+        <footer className="flex flex-col gap-2 border-t border-gold/25 bg-[#190d19]/90 px-3 py-2.5 sm:flex-row sm:items-center sm:justify-between sm:px-6">
+          <form onSubmit={handleSendChat} className="flex min-w-0 flex-1 items-center gap-2">
+            <label htmlFor="party-chat-input" className="sr-only">
+              Nhắn tin cho mọi người trong phòng
+            </label>
+            <input
+              id="party-chat-input"
+              type="text"
+              maxLength={MAX_CHAT_LENGTH}
+              value={chatInput}
+              onChange={(e) => setChatInput(e.target.value)}
+              placeholder="Trò chuyện cùng mọi người…"
+              className="min-h-[42px] min-w-0 flex-1 rounded-full border border-gold/30 bg-[#120a13] px-4 text-sm text-ivory placeholder:text-muted/60 focus-visible:outline-2 focus-visible:outline-gold"
+            />
+            <button
+              type="submit"
+              aria-label="Gửi tin nhắn"
+              className="grid h-[42px] w-[42px] shrink-0 place-items-center rounded-full border border-gold/45 bg-gold text-[#2d1720] cursor-pointer focus-visible:outline-2 focus-visible:outline-ivory"
+            >
+              <Send className="h-4 w-4" aria-hidden="true" />
+            </button>
+          </form>
+
+          <div className="flex flex-wrap items-center justify-between gap-2 sm:justify-end">
+            <div className="hidden items-center gap-1.5 xl:flex">
+              {QUICK_PHRASES.map((phrase) => (
+                <button
+                  key={phrase}
+                  type="button"
+                  onClick={() => sendEvent({ type: "chat", text: phrase })}
+                  className="min-h-[34px] whitespace-nowrap rounded-full border border-gold/25 bg-[#2a1728] px-3 text-[11px] font-medium text-ivory/90 hover:border-gold/50 cursor-pointer focus-visible:outline-2 focus-visible:outline-ivory"
+                >
+                  {phrase}
+                </button>
+              ))}
+            </div>
+
+            <button
+              type="button"
+              aria-pressed={dancing}
+              onClick={handleToggleDance}
+              className={`inline-flex min-h-[42px] items-center gap-1.5 whitespace-nowrap rounded-full border px-4 text-xs font-semibold transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-ivory ${
+                dancing
+                  ? "border-gold bg-gold text-[#2d1720]"
+                  : "border-gold/40 bg-[#2a1728] text-gold hover:bg-[#3a2037]"
+              }`}
+            >
+              <Music className="h-4 w-4" aria-hidden="true" />
+              <span>{dancing ? "Đang nhảy" : "Nhảy múa"}</span>
+            </button>
+
+            <button
+              type="button"
+              aria-expanded={chatDrawerOpen}
+              onClick={() => {
+                setChatDrawerOpen((v) => !v);
+                setActivePanel(null);
+              }}
+              className="inline-flex min-h-[42px] items-center gap-1.5 whitespace-nowrap rounded-full border border-gold/35 bg-[#2a1728] px-3.5 text-xs font-medium text-ivory/90 hover:bg-[#3a2037] cursor-pointer focus-visible:outline-2 focus-visible:outline-ivory"
+            >
+              <MessageCircle className="h-4 w-4 text-gold" aria-hidden="true" />
+              <span className="tabular-nums">{messages.length}</span>
+            </button>
+          </div>
+        </footer>
+      </div>
     </div>
   );
 }

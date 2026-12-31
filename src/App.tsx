@@ -59,7 +59,7 @@ export default function App() {
   const [finaleActive, setFinaleActive] = useState(false);
 
   const [musicPlaying, setMusicPlaying] = useState(false);
-  const [musicTrack, setMusicTrack] = useState<MusicTrack>("festive");
+  const [musicTrack, setMusicTrack] = useState<MusicTrack>("mua-xuan-dau-tien");
   const [musicError, setMusicError] = useState("");
 
   const [recipient, setRecipient] = useState("");
@@ -302,6 +302,7 @@ export default function App() {
           engineRef={engineRef}
           autoplay={autoplay}
           pace={pace}
+          waterReflection={!inPartyPlaza}
           onFinaleChange={setFinaleActive}
           onBurstSound={handleBurstSound}
         />
@@ -315,6 +316,8 @@ export default function App() {
           autoJoinProfile={autoJoinProfile}
           onJoinedChange={setPartyJoined}
           onPlayBurstSound={handleBurstSound}
+          onPlayPickupSound={handlePickupSound}
+          onPlayCheerSound={handleCheerSound}
           onExit={() => {
             setPartyJoined(false);
             setAutoJoinProfile(null);

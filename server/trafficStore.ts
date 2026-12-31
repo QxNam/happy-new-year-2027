@@ -19,6 +19,10 @@ import {
   computeTrafficLevel,
   EMOJI_COOLDOWN_MS,
   evaluateTrafficTitle,
+  HERO_CARDS,
+  HERO_IDS,
+  HERO_TRANSFORM_DURATION_MS,
+  heroIdFromLuckyKind,
   HORN_COOLDOWN_MS,
   INTERSECTIONS,
   isVehicleId,
@@ -32,6 +36,7 @@ import {
   TRAFFIC_PICKUP_RADIUS,
 } from "../src/shared/trafficTypes.ts";
 import type {
+  HeroId,
   LuckyItem,
   TitleId,
   TrafficEventState,
@@ -43,7 +48,13 @@ import type {
 } from "../src/shared/trafficTypes.ts";
 
 export const NEW_YEAR_2027_VN_MS = Date.UTC(2026, 11, 31, 17, 0, 0);
-const LUCKY_KINDS: ReadonlyArray<LuckyItem["kind"]> = ["lixi", "firework", "clover"];
+const REGULAR_LUCKY_KINDS: ReadonlyArray<LuckyItem["kind"]> = ["lixi", "firework", "clover"];
+const HERO_LUCKY_KINDS: ReadonlyArray<LuckyItem["kind"]> = [
+  "hero_lu_bo",
+  "hero_trieu_van",
+  "hero_quan_vu",
+  "hero_truong_phi",
+];
 const LIGHT_GREEN_MS = 14_000;
 const LIGHT_RED_MS = 8_000;
 
@@ -70,6 +81,9 @@ export interface TrafficPickupResult {
   item: LuckyItem;
   playerLucky: number;
   newItem: LuckyItem | null;
+  heroId?: HeroId | null;
+  heroUntil?: number;
+  autoChat?: PartyChatMessage | null;
 }
 
 export type TrafficTickTransition =
@@ -192,6 +206,8 @@ export class TrafficStore {
       emojiAt: 0,
       hornAt: 0,
       titleId: room.midnightTriggered ? "xuyen_nam" : "tan_binh",
+      heroId: null,
+      heroUntil: 0,
     };
 
     room.players.set(playerId, player);
@@ -246,12 +262,17 @@ export class TrafficStore {
 
     const prevX = player.x;
     const prevY = player.y;
-    const pos = clampTrafficPosition(x, y, player.vehicle);
+    const activeHero = Boolean(player.heroId && player.heroUntil && now < player.heroUntil);
+    if (!activeHero && player.heroId) {
+      player.heroId = null;
+      player.heroUntil = 0;
+    }
+    const pos = clampTrafficPosition(x, y, activeHero ? "motorbike" : player.vehicle);
     const stepDist = Math.hypot(pos.x - prevX, pos.y - prevY);
     player.x = pos.x;
     player.y = pos.y;
-    player.speed = Number.isFinite(speed) ? Math.max(0, Math.min(300, speed)) : 0;
-    if (stepDist < 220) {
+    player.speed = Number.isFinite(speed) ? Math.max(0, Math.min(420, speed)) : 0;
+    if (stepDist < 360) {
       player.distanceTraveled += stepDist;
     }
     if (facing === "left" || facing === "right") {
@@ -265,6 +286,20 @@ export class TrafficStore {
       if (Math.hypot(item.x - player.x, item.y - player.y) <= TRAFFIC_PICKUP_RADIUS) {
         room.luckyItems.delete(itemId);
         player.luckyCollected += 1;
+
+        let heroId: HeroId | null = heroIdFromLuckyKind(item.kind);
+        let heroUntil: number | undefined;
+        let autoChat: PartyChatMessage | null = null;
+        if (heroId) {
+          heroUntil = now + HERO_TRANSFORM_DURATION_MS;
+          player.heroId = heroId;
+          player.heroUntil = heroUntil;
+          const heroMeta = HERO_CARDS[heroId];
+          const chatText =
+            heroMeta.chats[Math.floor(this.randomFn() * heroMeta.chats.length) % heroMeta.chats.length];
+          autoChat = this.postChat(room.roomId, player.id, chatText, now, 0);
+        }
+
         const newItem =
           room.luckyItems.size < TRAFFIC_MAX_LUCKY_ITEMS ? this.createLuckyItem(room, now) : null;
         if (newItem) {
@@ -274,6 +309,9 @@ export class TrafficStore {
           item,
           playerLucky: player.luckyCollected,
           newItem,
+          heroId,
+          heroUntil,
+          autoChat,
         });
       }
     }
@@ -509,24 +547,48 @@ export class TrafficStore {
   }
 
   private fillLuckyItems(room: TrafficRoomState, now: number): void {
+    // Guarantee two early Three Kingdoms hero cards near the starting boulevard so players experience them quickly
+    let hasEarlyHero = false;
+    for (const item of room.luckyItems.values()) {
+      if (heroIdFromLuckyKind(item.kind) && item.x < 680) {
+        hasEarlyHero = true;
+        break;
+      }
+    }
+    if (!hasEarlyHero && room.luckyItems.size < TRAFFIC_MAX_LUCKY_ITEMS) {
+      const starterHero = this.createLuckyItem(room, now, {
+        forceHero: true,
+        minX: 280,
+        maxX: 520,
+      });
+      room.luckyItems.set(starterHero.id, starterHero);
+    }
+
     while (room.luckyItems.size < TRAFFIC_MAX_LUCKY_ITEMS) {
       const item = this.createLuckyItem(room, now);
       room.luckyItems.set(item.id, item);
     }
   }
 
-  private createLuckyItem(room: TrafficRoomState, now: number): LuckyItem {
+  private createLuckyItem(
+    room: TrafficRoomState,
+    now: number,
+    options?: { forceHero?: boolean; minX?: number; maxX?: number }
+  ): LuckyItem {
     room.seq += 1;
     let x = 350;
     let y = 200;
+    const minX = options?.minX ?? 180;
+    const maxX = options?.maxX ?? ROAD_LENGTH - 180;
 
     for (let attempt = 0; attempt < 10; attempt += 1) {
-      const candidateX = 180 + this.randomFn() * (ROAD_LENGTH - 340);
+      const candidateX = minX + this.randomFn() * Math.max(40, maxX - minX);
       const zone = this.randomFn();
-      const candidateY =
-        zone < 0.25
+      const candidateY = options?.forceHero
+        ? ASPHALT_MIN_Y + 32 + this.randomFn() * (ASPHALT_MAX_Y - ASPHALT_MIN_Y - 64)
+        : zone < 0.22
           ? TOP_SIDEWALK_MIN_Y + 12 + this.randomFn() * (TOP_SIDEWALK_MAX_Y - TOP_SIDEWALK_MIN_Y - 24)
-          : zone > 0.78
+          : zone > 0.8
             ? BOTTOM_SIDEWALK_MIN_Y +
               12 +
               this.randomFn() * (BOTTOM_SIDEWALK_MAX_Y - BOTTOM_SIDEWALK_MIN_Y - 24)
@@ -544,7 +606,12 @@ export class TrafficStore {
       if (!overlaps) break;
     }
 
-    const kind = LUCKY_KINDS[Math.floor(this.randomFn() * LUCKY_KINDS.length) % LUCKY_KINDS.length];
+    const spawnHero = options?.forceHero || this.randomFn() < 0.42;
+    const kind = spawnHero
+      ? HERO_LUCKY_KINDS[Math.floor(this.randomFn() * HERO_IDS.length) % HERO_IDS.length]
+      : REGULAR_LUCKY_KINDS[
+          Math.floor(this.randomFn() * REGULAR_LUCKY_KINDS.length) % REGULAR_LUCKY_KINDS.length
+        ];
     return {
       id: `${room.roomId}-l-${room.seq}`,
       x: Math.round(x),

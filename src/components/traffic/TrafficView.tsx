@@ -26,6 +26,9 @@ import {
   EMOJI_COOLDOWN_MS,
   getTrafficSpeedMultiplier,
   getVehicleMeta,
+  HERO_CARDS,
+  HERO_TRANSFORM_DURATION_MS,
+  heroIdFromLuckyKind,
   HORN_COOLDOWN_MS,
   INTERSECTIONS,
   QUICK_TRAFFIC_EMOJIS,
@@ -38,8 +41,11 @@ import {
   TRAFFIC_TITLES,
 } from "../../shared/trafficTypes";
 import type {
+  HeroId,
   LuckyItem,
   NpcVehicle,
+  ObstacleKind,
+  RoadObstacle,
   TitleId,
   TrafficClientEvent,
   TrafficEventState,
@@ -59,7 +65,12 @@ import {
   type TrafficPickupPop,
 } from "./trafficDraw";
 import { TrafficJoinCard, type TrafficJoinProfile } from "./TrafficJoinCard";
-import { createInitialNpcs, getPhotoNpcSpots, stepNpcs } from "./trafficSim";
+import {
+  createInitialNpcs,
+  createRoadObstacles,
+  getPhotoNpcSpots,
+  stepNpcs,
+} from "./trafficSim";
 
 interface TrafficViewProps {
   engineRef: React.MutableRefObject<FireworksEngine | null>;
@@ -94,6 +105,12 @@ const QUICK_CHATS = [
   "Cố lên sắp tới rồi!",
 ];
 
+const POLICE_CHECK_QUOTES = [
+  "Công an hỏi thăm! Kiểm tra giấy tờ…",
+  "CSGT vẫy lại thổi nồng độ cồn!",
+  "Chú công an nhắc chạy chậm đêm 30!",
+];
+
 export function TrafficView({
   engineRef,
   initialSession,
@@ -118,6 +135,20 @@ export function TrafficView({
   const playersRef = useRef<Map<string, RenderTrafficPlayer>>(new Map());
   const luckyRef = useRef<Map<string, LuckyItem>>(new Map());
   const npcsRef = useRef<NpcVehicle[]>(createInitialNpcs());
+  const obstaclesRef = useRef<RoadObstacle[]>(createRoadObstacles());
+  const slowDebuffRef = useRef<{
+    until: number;
+    factor: number;
+    kind: ObstacleKind | null;
+    label: string;
+    cooldownByObstacle: Map<string, number>;
+  }>({
+    until: 0,
+    factor: 1,
+    kind: null,
+    label: "",
+    cooldownByObstacle: new Map(),
+  });
   const hornWavesRef = useRef<HornWave[]>([]);
   const pickupPopsRef = useRef<TrafficPickupPop[]>([]);
   const selfIdRef = useRef<string | null>(null);
@@ -171,6 +202,9 @@ export function TrafficView({
   const [countdownSecLeft, setCountdownSecLeft] = useState(999);
   const [isSelfArrived, setIsSelfArrived] = useState(false);
   const [activeVehicle, setActiveVehicle] = useState<VehicleId>(initialSession.vehicle);
+  const [obstacleAlert, setObstacleAlert] = useState<string>("");
+  const [activeHeroHud, setActiveHeroHud] = useState<{ id: HeroId; secLeft: number } | null>(null);
+  const heroChatTimerRef = useRef<number | null>(null);
 
   lowGraphicsRef.current = lowGraphics;
   fxEnabledRef.current = fxEnabled;
@@ -241,8 +275,17 @@ export function TrafficView({
         setMessages(event.room.messages);
 
         const nextPlayers = new Map<string, RenderTrafficPlayer>();
+        const nowPerf = performance.now();
         for (const p of event.room.players) {
-          nextPlayers.set(p.id, { ...p, renderX: p.x, renderY: p.y, moving: false });
+          const heroRemain =
+            p.heroId && p.heroUntil ? Math.max(0, p.heroUntil - event.room.serverTime) : 0;
+          nextPlayers.set(p.id, {
+            ...p,
+            renderX: p.x,
+            renderY: p.y,
+            moving: false,
+            heroLocalUntil: heroRemain > 0 ? nowPerf + heroRemain : 0,
+          });
           if (p.id === event.selfId) {
             setDistanceLeft(remainingMeters(p.x));
             setLuckyCount(p.luckyCollected);
@@ -250,6 +293,9 @@ export function TrafficView({
             setCurrentTitle(p.titleId);
             setIsSelfArrived(p.arrived);
             setActiveVehicle(p.vehicle);
+            if (p.heroId && heroRemain > 0) {
+              setActiveHeroHud({ id: p.heroId, secLeft: Math.ceil(heroRemain / 1000) });
+            }
           }
         }
         playersRef.current = nextPlayers;
@@ -305,16 +351,21 @@ export function TrafficView({
       }
 
       if (event.type === "player:horn") {
+        const nowPerf = performance.now();
         const player = playersRef.current.get(event.playerId);
+        let hornLabel = HORN_LABELS[event.vehicle];
         if (player) {
-          player.hornAt = performance.now();
+          player.hornAt = nowPerf;
           player.hornsCount = event.count;
+          if (player.heroId && player.heroLocalUntil && nowPerf < player.heroLocalUntil) {
+            hornLabel = HERO_CARDS[player.heroId].hornShout;
+          }
         }
         hornWavesRef.current.push({
           x: event.x,
           y: event.y,
-          label: HORN_LABELS[event.vehicle],
-          startedAt: performance.now(),
+          label: hornLabel,
+          startedAt: nowPerf,
         });
         if (event.playerId === selfIdRef.current) {
           setHornsCount(event.count);
@@ -349,9 +400,13 @@ export function TrafficView({
       }
 
       if (event.type === "lucky:collected") {
+        const nowPerf = performance.now();
         if (luckyRef.current.delete(event.itemId)) {
-          const label =
-            event.kind === "lixi"
+          const pickedHeroId = event.heroId ?? heroIdFromLuckyKind(event.kind);
+          const heroMeta = pickedHeroId ? HERO_CARDS[pickedHeroId] : null;
+          const label = heroMeta
+            ? `⚡ HÓA THÂN ${heroMeta.name.toUpperCase()} (10s)!`
+            : event.kind === "lixi"
               ? "+1 Lì xì!"
               : event.kind === "clover"
                 ? "+1 May mắn!"
@@ -360,11 +415,50 @@ export function TrafficView({
             x: event.x,
             y: event.y,
             label,
-            startedAt: performance.now(),
+            startedAt: nowPerf,
           });
+
+          const collector = playersRef.current.get(event.playerId);
+          if (collector && pickedHeroId) {
+            collector.heroId = pickedHeroId;
+            collector.heroUntil = event.heroUntil ?? Date.now() + HERO_TRANSFORM_DURATION_MS;
+            collector.heroLocalUntil = nowPerf + HERO_TRANSFORM_DURATION_MS;
+          }
+
           if (event.playerId === selfIdRef.current) {
             setLuckyCount(event.playerLucky);
-            if (soundEnabledRef.current) {
+            if (pickedHeroId && heroMeta) {
+              // Instantly shake off any traffic slowdown debuff when transforming!
+              slowDebuffRef.current.until = 0;
+              slowDebuffRef.current.kind = null;
+              slowDebuffRef.current.label = "";
+              setObstacleAlert("");
+              setActiveHeroHud({ id: pickedHeroId, secLeft: 10 });
+
+              // Schedule a second witty battle-cry mid-gallop (~4.8s in)
+              if (heroChatTimerRef.current !== null) {
+                window.clearTimeout(heroChatTimerRef.current);
+              }
+              heroChatTimerRef.current = window.setTimeout(() => {
+                if (unmountedRef.current) return;
+                const me = selfIdRef.current ? playersRef.current.get(selfIdRef.current) : undefined;
+                if (
+                  me &&
+                  me.heroId === pickedHeroId &&
+                  me.heroLocalUntil &&
+                  performance.now() < me.heroLocalUntil - 1000
+                ) {
+                  const followUp =
+                    heroMeta.chats[(Math.floor(Math.random() * heroMeta.chats.length) + 1) % heroMeta.chats.length];
+                  sendEvent({ type: "chat", text: followUp.slice(0, MAX_CHAT_LENGTH) });
+                }
+              }, 4800);
+
+              if (soundEnabledRef.current) {
+                soundCbRef.current.onPlayCheer?.();
+                soundCbRef.current.onPlayBurstSound?.(0.85);
+              }
+            } else if (soundEnabledRef.current) {
               soundCbRef.current.onPlayPickup?.();
             }
           }
@@ -432,7 +526,7 @@ export function TrafficView({
         setConnecting(false);
       }
     },
-    [engineRef, syncCount, triggerMidnightCelebration]
+    [engineRef, sendEvent, syncCount, triggerMidnightCelebration]
   );
 
   const connectWebSocket = useCallback(
@@ -509,13 +603,16 @@ export function TrafficView({
     connectWebSocket(profile);
   };
 
-  // Cleanup socket on unmount
+  // Cleanup socket & timers on unmount
   useEffect(() => {
     unmountedRef.current = false;
     return () => {
       unmountedRef.current = true;
       if (reconnectTimerRef.current !== null) {
         window.clearTimeout(reconnectTimerRef.current);
+      }
+      if (heroChatTimerRef.current !== null) {
+        window.clearTimeout(heroChatTimerRef.current);
       }
       if (wsRef.current) {
         wsRef.current.onclose = null;
@@ -654,12 +751,30 @@ export function TrafficView({
         redLight: redLightRef.current,
         activeEvent: activeEventRef.current,
         paused: midnightPausedRef.current,
+        obstacles: obstaclesRef.current,
       });
 
       const selfId = selfIdRef.current;
       const self = selfId ? playersRef.current.get(selfId) : undefined;
 
       if (self && !midnightPausedRef.current) {
+        const selfHeroId: HeroId | null =
+          self.heroId && self.heroLocalUntil && now < self.heroLocalUntil ? self.heroId : null;
+        if (!selfHeroId && self.heroId) {
+          self.heroId = null;
+          self.heroLocalUntil = 0;
+        }
+        const selfHeroActive = Boolean(selfHeroId);
+
+        const debuff = slowDebuffRef.current;
+        if (selfHeroActive || (debuff.until > 0 && now >= debuff.until)) {
+          debuff.until = 0;
+          debuff.factor = 1;
+          debuff.kind = null;
+          debuff.label = "";
+        }
+        self.slowedKind = !selfHeroActive && debuff.until > now ? debuff.kind : null;
+
         let vx = joystickVecRef.current.x;
         let vy = joystickVecRef.current.y;
         const keys = keysRef.current;
@@ -679,21 +794,39 @@ export function TrafficView({
             activeEventRef.current?.kind === "pedestrian_lane" &&
             (self.vehicle === "foot" || self.vehicle === "bicycle");
 
-          let maxSpd = onSidewalkNow ? meta.sidewalkSpeed : meta.maxSpeed;
-          if (!onSidewalkNow) {
-            maxSpd *= getTrafficSpeedMultiplier(trafficLevelRef.current, self.vehicle);
-          }
-          if (pedBoost && onSidewalkNow) {
-            maxSpd *= 1.38;
-          }
+          let maxSpd = selfHeroActive
+            ? 315
+            : onSidewalkNow
+              ? meta.sidewalkSpeed
+              : meta.maxSpeed;
+          if (!selfHeroActive) {
+            if (!onSidewalkNow) {
+              maxSpd *= getTrafficSpeedMultiplier(trafficLevelRef.current, self.vehicle);
+            }
+            if (pedBoost && onSidewalkNow) {
+              maxSpd *= 1.38;
+            }
+            if (
+              activeEventRef.current?.kind === "police_checkpoint" &&
+              !onSidewalkNow &&
+              self.vehicle !== "foot"
+            ) {
+              maxSpd *= 0.7;
+            }
 
-          // Slow politely at red light stop line when driving on asphalt
-          if (redLightRef.current && !onSidewalkNow && nx > 0 && self.vehicle !== "foot") {
-            for (const ix of INTERSECTIONS) {
-              const distToStop = ix - 44 - (self.x + meta.width * 0.45);
-              if (distToStop >= -8 && distToStop <= 28) {
-                maxSpd *= 0.25;
-                break;
+            // Active obstacle slow debuff (ổ gà, công an hỏi thăm, vũng nước, ...)
+            if (debuff.until > now) {
+              maxSpd *= debuff.factor;
+            }
+
+            // Slow politely at red light stop line when driving on asphalt
+            if (redLightRef.current && !onSidewalkNow && nx > 0 && self.vehicle !== "foot") {
+              for (const ix of INTERSECTIONS) {
+                const distToStop = ix - 44 - (self.x + meta.width * 0.45);
+                if (distToStop >= -8 && distToStop <= 28) {
+                  maxSpd *= 0.25;
+                  break;
+                }
               }
             }
           }
@@ -701,34 +834,157 @@ export function TrafficView({
           let candX = self.x + nx * maxSpd * dt;
           let candY = self.y + ny * maxSpd * dt;
 
-          // Gentle soft collision against NPCs (slides instead of sticking forever!)
-          for (const npc of npcsRef.current) {
+          // Check collisions with road obstacles
+          for (const obs of obstaclesRef.current) {
+            if (Math.abs(obs.x - candX) > 110) continue;
             if (
               rectsOverlap(
                 candX,
                 candY,
-                meta.width * 0.85,
-                meta.height * 0.85,
+                (selfHeroActive ? 36 : meta.width) * 0.85,
+                (selfHeroActive ? 20 : meta.height) * 0.85,
+                obs.x,
+                obs.y,
+                obs.width * 0.9,
+                obs.height * 0.88
+              )
+            ) {
+              const cdUntil = debuff.cooldownByObstacle.get(obs.id) ?? 0;
+
+              if (selfHeroActive && selfHeroId) {
+                // Warhorse leaps over potholes/puddles & intimidates CSGT checkpoints!
+                if (obs.kind === "police_check" && now >= cdUntil) {
+                  debuff.cooldownByObstacle.set(obs.id, now + 4500);
+                  pickupPopsRef.current.push({
+                    x: obs.x,
+                    y: obs.y - 30,
+                    label: `CSGT: Ơ kìa ${HERO_CARDS[selfHeroId].name}?! Mời tướng quân đi trước!`,
+                    startedAt: now,
+                  });
+                } else if (obs.solid) {
+                  // Warhorse smoothly vaults past stalled cars & barriers
+                  const pushDir = candY <= obs.y ? -1 : 1;
+                  candX = self.x + nx * maxSpd * dt * 0.84;
+                  candY = self.y + pushDir * 30 * dt + ny * maxSpd * dt * 0.85;
+                }
+                break;
+              }
+
+              if (obs.solid) {
+                // Solid obstacles (xe chết máy, rào chắn thi công) brake and nudge around
+                const pushDir = candY <= obs.y ? -1 : 1;
+                candX = self.x + nx * maxSpd * dt * obs.slowFactor;
+                candY = self.y + pushDir * 42 * dt + ny * maxSpd * dt * 0.65;
+                if (now >= cdUntil) {
+                  debuff.cooldownByObstacle.set(obs.id, now + 2200);
+                  const msg =
+                    obs.kind === "broken_car"
+                      ? "Xe chết máy chắn làn!"
+                      : "Rào chắn đang thi công!";
+                  debuff.until = Math.max(debuff.until, now + obs.slowDurationMs);
+                  debuff.factor = Math.min(debuff.factor, obs.slowFactor + 0.12);
+                  debuff.kind = obs.kind;
+                  debuff.label = msg;
+                  pickupPopsRef.current.push({
+                    x: self.x,
+                    y: self.y - 8,
+                    label: msg,
+                    startedAt: now,
+                  });
+                }
+              } else if (obs.kind === "police_check") {
+                if (now >= cdUntil) {
+                  debuff.cooldownByObstacle.set(obs.id, now + 5200);
+                  const isMotorized = self.vehicle === "motorbike" || self.vehicle === "car";
+                  const msg = isMotorized
+                    ? POLICE_CHECK_QUOTES[Math.floor(obs.x) % POLICE_CHECK_QUOTES.length]
+                    : "Chú công an: Chúc năm mới đi bộ an toàn!";
+                  debuff.until = now + (isMotorized ? obs.slowDurationMs : 950);
+                  debuff.factor = isMotorized ? obs.slowFactor : 0.62;
+                  debuff.kind = "police_check";
+                  debuff.label = msg;
+                  pickupPopsRef.current.push({
+                    x: obs.x,
+                    y: obs.y - 26,
+                    label: msg,
+                    startedAt: now,
+                  });
+                }
+              } else if (obs.kind === "pothole") {
+                if (now >= cdUntil) {
+                  debuff.cooldownByObstacle.set(obs.id, now + 2600);
+                  const msg =
+                    self.vehicle === "foot"
+                      ? "Bước hụt ổ gà! Đi cẩn thận!"
+                      : "Sập ổ gà! Giảm tốc độ!";
+                  debuff.until = now + obs.slowDurationMs;
+                  debuff.factor = self.vehicle === "foot" ? 0.58 : obs.slowFactor;
+                  debuff.kind = "pothole";
+                  debuff.label = msg;
+                  pickupPopsRef.current.push({
+                    x: self.x,
+                    y: self.y - 8,
+                    label: msg,
+                    startedAt: now,
+                  });
+                }
+              } else if (obs.kind === "flood_puddle") {
+                candX = self.x + nx * maxSpd * dt * obs.slowFactor;
+                candY = self.y + ny * maxSpd * dt * 0.72;
+                if (now >= cdUntil) {
+                  debuff.cooldownByObstacle.set(obs.id, now + 2200);
+                  const msg = "Đường ngập nước! Đi chậm lại!";
+                  debuff.until = Math.max(debuff.until, now + obs.slowDurationMs);
+                  debuff.factor = Math.min(debuff.factor, obs.slowFactor);
+                  debuff.kind = "flood_puddle";
+                  debuff.label = msg;
+                  pickupPopsRef.current.push({
+                    x: self.x,
+                    y: self.y - 6,
+                    label: msg,
+                    startedAt: now,
+                  });
+                }
+              }
+              break;
+            }
+          }
+
+          // Gentle soft collision against NPCs (mounted warhorse slices cleanly through traffic!)
+          for (const npc of npcsRef.current) {
+            if (Math.abs(npc.x - candX) > 105) continue;
+            if (
+              rectsOverlap(
+                candX,
+                candY,
+                (selfHeroActive ? 34 : meta.width) * 0.85,
+                (selfHeroActive ? 18 : meta.height) * 0.85,
                 npc.x,
                 npc.y,
                 npc.width * 0.9,
                 npc.height * 0.9
               )
             ) {
-              if (self.vehicle === "foot" || self.vehicle === "bicycle") {
+              if (selfHeroActive) {
+                candX = self.x + nx * maxSpd * dt * 0.86;
+                candY = self.y + ny * maxSpd * dt * 0.92;
+              } else if (self.vehicle === "foot" || self.vehicle === "bicycle") {
                 candX = self.x + nx * maxSpd * dt * 0.55;
                 candY = self.y + ny * maxSpd * dt * 0.8;
               } else {
-                // Soft nudge around NPC so nobody ever gets permanently stuck
                 const pushDir = candY <= npc.y ? -1 : 1;
-                candX = self.x + nx * maxSpd * dt * 0.3;
+                candX = self.x + nx * maxSpd * dt * 0.26;
                 candY = self.y + pushDir * 36 * dt + ny * maxSpd * dt * 0.6;
               }
               break;
             }
           }
 
-          const clamped = clampTrafficPosition(candX, candY, self.vehicle);
+          const clamped = clampTrafficPosition(
+            candX,
+            candY,
+            selfHeroActive ? "motorbike" : self.vehicle
+          );
           const stepDist = Math.hypot(clamped.x - self.x, clamped.y - self.y);
           localDistAccum += stepDist;
           if (nx < -0.15) self.facing = "left";
@@ -764,6 +1020,21 @@ export function TrafficView({
           lastHudUpdate = now;
           setDistanceLeft(remainingMeters(self.x));
           setDistanceTraveled(Math.round(localDistAccum));
+          const activeLabel =
+            !selfHeroActive && slowDebuffRef.current.until > now
+              ? slowDebuffRef.current.label
+              : "";
+          setObstacleAlert((prev) => (prev === activeLabel ? prev : activeLabel));
+          if (selfHeroId && self.heroLocalUntil) {
+            const secLeft = Math.max(0, Math.ceil((self.heroLocalUntil - now) / 1000));
+            setActiveHeroHud((prev) =>
+              prev && prev.id === selfHeroId && prev.secLeft === secLeft
+                ? prev
+                : { id: selfHeroId, secLeft }
+            );
+          } else {
+            setActiveHeroHud((prev) => (prev === null ? prev : null));
+          }
         }
       }
 
@@ -780,7 +1051,7 @@ export function TrafficView({
       }
 
       hornWavesRef.current = hornWavesRef.current.filter((w) => now - w.startedAt < 700);
-      pickupPopsRef.current = pickupPopsRef.current.filter((p) => now - p.startedAt < 650);
+      pickupPopsRef.current = pickupPopsRef.current.filter((p) => now - p.startedAt < 1100);
 
       const focusX = self ? self.renderX : 200;
       const cam = computeTrafficCamera(width, height, focusX);
@@ -790,6 +1061,7 @@ export function TrafficView({
         players: Array.from(playersRef.current.values()),
         selfId,
         npcs: npcsRef.current,
+        obstacles: obstaclesRef.current,
         luckyItems: Array.from(luckyRef.current.values()),
         redLight: redLightRef.current,
         activeEvent: activeEventRef.current,
@@ -1074,7 +1346,31 @@ export function TrafficView({
           </p>
         )}
 
-        {redLight && !activeEvent && (
+        {activeHeroHud && (
+          <div
+            className="animate-wish-appear rounded-2xl border px-4 py-1.5 shadow-[0_12px_36px_rgba(0,0,0,0.6)]"
+            style={{
+              borderColor: HERO_CARDS[activeHeroHud.id].accentColor,
+              backgroundColor: "rgba(34, 12, 24, 0.92)",
+            }}
+          >
+            <p className="m-0 text-xs font-extrabold tracking-wide text-[#ffe9ad] sm:text-sm">
+              ⚡ HÓA THÂN {HERO_CARDS[activeHeroHud.id].name.toUpperCase()} ·{" "}
+              <span className="tabular-nums">{activeHeroHud.secLeft}s</span>
+            </p>
+            <p className="m-0 text-[11px] text-ivory/90">
+              Cưỡi {HERO_CARDS[activeHeroHud.id].mountName} cầm {HERO_CARDS[activeHeroHud.id].weaponName} — Phi thẳng bất chấp kẹt xe & chốt CSGT!
+            </p>
+          </div>
+        )}
+
+        {obstacleAlert && !activeHeroHud && (
+          <span className="rounded-full border border-amber-400/65 bg-amber-950/85 px-3.5 py-1 text-xs font-semibold text-amber-200 shadow-[0_8px_24px_rgba(0,0,0,0.45)]">
+            {obstacleAlert}
+          </span>
+        )}
+
+        {redLight && !activeEvent && !obstacleAlert && !activeHeroHud && (
           <span className="rounded-full border border-rose-400/50 bg-rose-950/70 px-3 py-0.5 text-[11px] font-semibold text-rose-200">
             Đèn đỏ phía trước · Đi bộ & xe đạp vẫn đi vỉa hè được!
           </span>
